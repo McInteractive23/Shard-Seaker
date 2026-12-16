@@ -1,4 +1,4 @@
-[gd_scene load_steps=20 format=3 uid="uid://c2ecbnmtmkg4w"]
+[gd_scene format=3 uid="uid://c2ecbnmtmkg4w"]
 
 [ext_resource type="Texture2D" uid="uid://b6yuw0varxule" path="res://Levels/Dev Maps/Dev Objects/DevSquares.webp" id="1_gcs8w"]
 [ext_resource type="PackedScene" uid="uid://bp3ubxa4iic2p" path="res://Levels/Dev Maps/Dev Objects/Area_Test.tscn" id="1_pvmc8"]
@@ -49,172 +49,171 @@ size = Vector3(6, 3, 3)
 [sub_resource type="BoxShape3D" id="BoxShape3D_dult1"]
 size = Vector3(6, 3, 3)
 
-[node name="Dev Environment" type="Node"]
+[node name="Dev Environment" type="Node" unique_id=1053577366]
 
-[node name="Skybox" type="Node" parent="."]
+[node name="Skybox" type="Node" parent="." unique_id=156575295]
 
-[node name="WorldEnvironment" type="WorldEnvironment" parent="Skybox"]
+[node name="WorldEnvironment" type="WorldEnvironment" parent="Skybox" unique_id=636914611]
 environment = SubResource("Environment_jovbx")
 
-[node name="DirectionalLight3D" type="DirectionalLight3D" parent="Skybox"]
+[node name="DirectionalLight3D" type="DirectionalLight3D" parent="Skybox" unique_id=1678258082]
 transform = Transform3D(-0.866025, -0.433013, 0.25, 0, 0.5, 0.866025, -0.5, 0.75, -0.433013, 0, 0, 0)
 light_color = Color(1, 1, 0.85, 1)
 shadow_enabled = true
 directional_shadow_max_distance = 500.0
 
-[node name="Interactions" type="Node" parent="."]
+[node name="Interactions" type="Node" parent="." unique_id=1342605694]
 
-[node name="Area Test" parent="Interactions" instance=ExtResource("1_pvmc8")]
+[node name="Area Test" parent="Interactions" unique_id=1615740066 instance=ExtResource("1_pvmc8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.5, 10)
 
-[node name="Mesh" type="Node" parent="."]
+[node name="Mesh" type="Node" parent="." unique_id=1173131719]
 
-[node name="MainFloor" type="Node3D" parent="Mesh"]
+[node name="MainFloor" type="Node3D" parent="Mesh" unique_id=274487485]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5, 0, 0)
 
-[node name="StaticBody3D" type="StaticBody3D" parent="Mesh/MainFloor"]
+[node name="StaticBody3D" type="StaticBody3D" parent="Mesh/MainFloor" unique_id=476139347]
 
-[node name="MeshInstance3D" type="MeshInstance3D" parent="Mesh/MainFloor/StaticBody3D"]
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Mesh/MainFloor/StaticBody3D" unique_id=243751343]
 mesh = SubResource("BoxMesh_x6tbo")
 
-[node name="CollisionShape3D" type="CollisionShape3D" parent="Mesh/MainFloor/StaticBody3D"]
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Mesh/MainFloor/StaticBody3D" unique_id=1977161110]
 shape = SubResource("BoxShape3D_v77un")
 
-[node name="Walls" type="Node" parent="Mesh"]
+[node name="Walls" type="Node" parent="Mesh" unique_id=264224449]
 
-[node name="Green Dev Wall 1" type="Node3D" parent="Mesh/Walls"]
+[node name="Green Dev Wall 1" type="Node3D" parent="Mesh/Walls" unique_id=1130974964]
 transform = Transform3D(-4.37114e-08, 0, -1, 0, 1, 0, 1, 0, -4.37114e-08, 9.5, 2, -5)
 
-[node name="StaticBody3D" type="StaticBody3D" parent="Mesh/Walls/Green Dev Wall 1"]
+[node name="StaticBody3D" type="StaticBody3D" parent="Mesh/Walls/Green Dev Wall 1" unique_id=874280890]
 
-[node name="MeshInstance3D" type="MeshInstance3D" parent="Mesh/Walls/Green Dev Wall 1/StaticBody3D"]
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Mesh/Walls/Green Dev Wall 1/StaticBody3D" unique_id=1328671191]
 mesh = SubResource("BoxMesh_crbf7")
 
-[node name="CollisionShape3D" type="CollisionShape3D" parent="Mesh/Walls/Green Dev Wall 1/StaticBody3D"]
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Mesh/Walls/Green Dev Wall 1/StaticBody3D" unique_id=649668133]
 shape = SubResource("BoxShape3D_dult1")
 
-[node name="Green Dev Wall 2" type="Node3D" parent="Mesh/Walls"]
+[node name="Green Dev Wall 2" type="Node3D" parent="Mesh/Walls" unique_id=2018491164]
 transform = Transform3D(-1, 0, 8.74228e-08, -8.74228e-08, -4.37114e-08, -1, 3.82137e-15, -1, 4.37114e-08, 8, 2, -9.5)
 
-[node name="StaticBody3D" type="StaticBody3D" parent="Mesh/Walls/Green Dev Wall 2"]
+[node name="StaticBody3D" type="StaticBody3D" parent="Mesh/Walls/Green Dev Wall 2" unique_id=1085666942]
 
-[node name="MeshInstance3D" type="MeshInstance3D" parent="Mesh/Walls/Green Dev Wall 2/StaticBody3D"]
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Mesh/Walls/Green Dev Wall 2/StaticBody3D" unique_id=1891185706]
 mesh = SubResource("BoxMesh_crbf7")
 
-[node name="CollisionShape3D" type="CollisionShape3D" parent="Mesh/Walls/Green Dev Wall 2/StaticBody3D"]
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Mesh/Walls/Green Dev Wall 2/StaticBody3D" unique_id=492311982]
 shape = SubResource("BoxShape3D_dult1")
 
-[node name="Green Dev Wall 3" type="Node3D" parent="Mesh/Walls"]
+[node name="Green Dev Wall 3" type="Node3D" parent="Mesh/Walls" unique_id=273189533]
 transform = Transform3D(-1, 0, 8.74228e-08, -8.74228e-08, -4.37114e-08, -1, 3.82137e-15, -1, 4.37114e-08, -1.5, 2, -9.5)
 
-[node name="StaticBody3D" type="StaticBody3D" parent="Mesh/Walls/Green Dev Wall 3"]
+[node name="StaticBody3D" type="StaticBody3D" parent="Mesh/Walls/Green Dev Wall 3" unique_id=2103796214]
 
-[node name="MeshInstance3D" type="MeshInstance3D" parent="Mesh/Walls/Green Dev Wall 3/StaticBody3D"]
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Mesh/Walls/Green Dev Wall 3/StaticBody3D" unique_id=17143026]
 mesh = SubResource("BoxMesh_crbf7")
 
-[node name="CollisionShape3D" type="CollisionShape3D" parent="Mesh/Walls/Green Dev Wall 3/StaticBody3D"]
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Mesh/Walls/Green Dev Wall 3/StaticBody3D" unique_id=1008138546]
 shape = SubResource("BoxShape3D_dult1")
 
-[node name="Green Dev Wall 4" type="Node3D" parent="Mesh/Walls"]
+[node name="Green Dev Wall 4" type="Node3D" parent="Mesh/Walls" unique_id=1938506682]
 transform = Transform3D(4.37114e-08, -1, 4.37114e-08, -8.74228e-08, -4.37114e-08, -1, 1, 4.37114e-08, -8.74228e-08, -9.5, 5, -8)
 
-[node name="StaticBody3D" type="StaticBody3D" parent="Mesh/Walls/Green Dev Wall 4"]
+[node name="StaticBody3D" type="StaticBody3D" parent="Mesh/Walls/Green Dev Wall 4" unique_id=1697405206]
 
-[node name="MeshInstance3D" type="MeshInstance3D" parent="Mesh/Walls/Green Dev Wall 4/StaticBody3D"]
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Mesh/Walls/Green Dev Wall 4/StaticBody3D" unique_id=1895524715]
 mesh = SubResource("BoxMesh_crbf7")
 
-[node name="CollisionShape3D" type="CollisionShape3D" parent="Mesh/Walls/Green Dev Wall 4/StaticBody3D"]
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Mesh/Walls/Green Dev Wall 4/StaticBody3D" unique_id=175374574]
 shape = SubResource("BoxShape3D_dult1")
 
-[node name="Green Dev Wall 5" type="Node3D" parent="Mesh/Walls"]
+[node name="Green Dev Wall 5" type="Node3D" parent="Mesh/Walls" unique_id=1894167943]
 transform = Transform3D(4.37114e-08, -1, 4.37114e-08, -8.74228e-08, -4.37114e-08, -1, 1, 4.37114e-08, -8.74228e-08, -9.5, 2, -8)
 
-[node name="StaticBody3D" type="StaticBody3D" parent="Mesh/Walls/Green Dev Wall 5"]
+[node name="StaticBody3D" type="StaticBody3D" parent="Mesh/Walls/Green Dev Wall 5" unique_id=1470461119]
 
-[node name="MeshInstance3D" type="MeshInstance3D" parent="Mesh/Walls/Green Dev Wall 5/StaticBody3D"]
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Mesh/Walls/Green Dev Wall 5/StaticBody3D" unique_id=169539629]
 mesh = SubResource("BoxMesh_crbf7")
 
-[node name="CollisionShape3D" type="CollisionShape3D" parent="Mesh/Walls/Green Dev Wall 5/StaticBody3D"]
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Mesh/Walls/Green Dev Wall 5/StaticBody3D" unique_id=1426242851]
 shape = SubResource("BoxShape3D_dult1")
 
-[node name="Green Dev Wall 6" type="Node3D" parent="Mesh/Walls"]
+[node name="Green Dev Wall 6" type="Node3D" parent="Mesh/Walls" unique_id=1861980517]
 transform = Transform3D(4.37114e-08, -1, 4.37114e-08, -8.74228e-08, -4.37114e-08, -1, 1, 4.37114e-08, -8.74228e-08, -9.5, 2, -2)
 
-[node name="StaticBody3D" type="StaticBody3D" parent="Mesh/Walls/Green Dev Wall 6"]
+[node name="StaticBody3D" type="StaticBody3D" parent="Mesh/Walls/Green Dev Wall 6" unique_id=938078232]
 
-[node name="MeshInstance3D" type="MeshInstance3D" parent="Mesh/Walls/Green Dev Wall 6/StaticBody3D"]
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Mesh/Walls/Green Dev Wall 6/StaticBody3D" unique_id=1825392114]
 mesh = SubResource("BoxMesh_crbf7")
 
-[node name="CollisionShape3D" type="CollisionShape3D" parent="Mesh/Walls/Green Dev Wall 6/StaticBody3D"]
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Mesh/Walls/Green Dev Wall 6/StaticBody3D" unique_id=1986792295]
 shape = SubResource("BoxShape3D_dult1")
 
-[node name="Green Dev Wall 7" type="Node3D" parent="Mesh/Walls"]
+[node name="Green Dev Wall 7" type="Node3D" parent="Mesh/Walls" unique_id=1693699041]
 transform = Transform3D(-1, 0, 8.74228e-08, -8.74228e-08, -4.37114e-08, -1, 3.82137e-15, -1, 4.37114e-08, -1.5, 5, -9.5)
 
-[node name="StaticBody3D" type="StaticBody3D" parent="Mesh/Walls/Green Dev Wall 7"]
+[node name="StaticBody3D" type="StaticBody3D" parent="Mesh/Walls/Green Dev Wall 7" unique_id=2071498041]
 
-[node name="MeshInstance3D" type="MeshInstance3D" parent="Mesh/Walls/Green Dev Wall 7/StaticBody3D"]
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Mesh/Walls/Green Dev Wall 7/StaticBody3D" unique_id=369943891]
 mesh = SubResource("BoxMesh_crbf7")
 
-[node name="CollisionShape3D" type="CollisionShape3D" parent="Mesh/Walls/Green Dev Wall 7/StaticBody3D"]
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Mesh/Walls/Green Dev Wall 7/StaticBody3D" unique_id=1815547679]
 shape = SubResource("BoxShape3D_dult1")
 
-[node name="Boxes" type="Node" parent="Mesh"]
+[node name="Boxes" type="Node" parent="Mesh" unique_id=1247380974]
 
-[node name="Red Dev Box 1" parent="Mesh/Boxes" instance=ExtResource("2_pvmc8")]
+[node name="Red Dev Box 1" parent="Mesh/Boxes" unique_id=790443435 instance=ExtResource("2_pvmc8")]
 transform = Transform3D(0.906308, 0, 0.422618, 0, 1, 0, -0.422618, 0, 0.906308, -6, 1, -2)
 
-[node name="Red Dev Box 2" parent="Mesh/Boxes" instance=ExtResource("2_pvmc8")]
+[node name="Red Dev Box 2" parent="Mesh/Boxes" unique_id=1891569489 instance=ExtResource("2_pvmc8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9.5, 7, -9.5)
 
-[node name="Red Dev Box 3" parent="Mesh/Boxes" instance=ExtResource("2_pvmc8")]
+[node name="Red Dev Box 3" parent="Mesh/Boxes" unique_id=584408976 instance=ExtResource("2_pvmc8")]
 transform = Transform3D(0.906308, 0, -0.422618, 0, 1, 0, 0.422618, 0, 0.906308, 6, 1, -4)
 
-[node name="Red Dev Box 4" parent="Mesh/Boxes" instance=ExtResource("2_pvmc8")]
+[node name="Red Dev Box 4" parent="Mesh/Boxes" unique_id=564981506 instance=ExtResource("2_pvmc8")]
 transform = Transform3D(0.5, 0, -0.866025, 0, 1, 0, 0.866025, 0, 0.5, -8, 1, 6)
 
-[node name="Blue Dev Box 1" parent="Mesh/Boxes" instance=ExtResource("3_aacl7")]
+[node name="Blue Dev Box 1" parent="Mesh/Boxes" unique_id=1584118841 instance=ExtResource("3_aacl7")]
 transform = Transform3D(0.866025, 0, -0.5, 0, 1, 0, 0.5, 0, 0.866025, -5.5, 1.5, -6)
 
-[node name="Blue Dev Box 2" parent="Mesh/Boxes" instance=ExtResource("3_aacl7")]
+[node name="Blue Dev Box 2" parent="Mesh/Boxes" unique_id=530168026 instance=ExtResource("3_aacl7")]
 transform = Transform3D(0.866025, 0, 0.5, 0, 1, 0, -0.5, 0, 0.866025, 3, 1.5, -6)
 
-[node name="Blue Dev Box 3" parent="Mesh/Boxes" instance=ExtResource("3_aacl7")]
+[node name="Blue Dev Box 3" parent="Mesh/Boxes" unique_id=943342379 instance=ExtResource("3_aacl7")]
 transform = Transform3D(1, 0, 2.23517e-07, 0, 1, 0, -2.23517e-07, 0, 1, -9.5, 1.5, 4)
 
-[node name="Ramps" type="Node" parent="Mesh"]
+[node name="Ramps" type="Node" parent="Mesh" unique_id=1382002802]
 
-[node name="Yellow Dev Ramp 1" parent="Mesh/Ramps" instance=ExtResource("4_od6cd")]
+[node name="Yellow Dev Ramp 1" parent="Mesh/Ramps" unique_id=997884199 instance=ExtResource("4_od6cd")]
 transform = Transform3D(1.18217e-07, 0, 1, 0, 1, 0, -1, 0, 1.18217e-07, -9.5, 5, -2)
 
-[node name="Yellow Dev Ramp" parent="Mesh/Ramps" instance=ExtResource("4_od6cd")]
+[node name="Yellow Dev Ramp" parent="Mesh/Ramps" unique_id=1490994190 instance=ExtResource("4_od6cd")]
 transform = Transform3D(-4.47035e-08, 0, 1, 0, 1, 0, -1, 0, -4.47035e-08, 9.5, 2, 1)
 
-[node name="ClimbeableTree" type="Node" parent="Mesh"]
+[node name="ClimbeableTree" type="Node" parent="Mesh" unique_id=1509637988]
 
-[node name="Purple Dev Box 1" parent="Mesh/ClimbeableTree" instance=ExtResource("7_aacl7")]
+[node name="Purple Dev Box 1" parent="Mesh/ClimbeableTree" unique_id=219479195 instance=ExtResource("7_aacl7")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9.5, 2, 9.5)
 
-[node name="Purple Dev Box 2" parent="Mesh/ClimbeableTree" instance=ExtResource("7_aacl7")]
+[node name="Purple Dev Box 2" parent="Mesh/ClimbeableTree" unique_id=248461738 instance=ExtResource("7_aacl7")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -12.5, 2, -0.5)
 
-[node name="Purple Dev Box 3" parent="Mesh/ClimbeableTree" instance=ExtResource("7_aacl7")]
+[node name="Purple Dev Box 3" parent="Mesh/ClimbeableTree" unique_id=460341416 instance=ExtResource("7_aacl7")]
 transform = Transform3D(0.965926, 0, 0.258819, 0, 1, 0, -0.258819, 0, 0.965926, -1.5, 2, -5.5)
 
-[node name="Purple Dev Box 4" parent="Mesh/ClimbeableTree" instance=ExtResource("7_aacl7")]
+[node name="Purple Dev Box 4" parent="Mesh/ClimbeableTree" unique_id=405516280 instance=ExtResource("7_aacl7")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -12.5, 2, 12.5)
 
-[node name="Purple Round Wall" parent="Mesh/ClimbeableTree" instance=ExtResource("8_od6cd")]
+[node name="Purple Round Wall" parent="Mesh/ClimbeableTree" unique_id=1305471187 instance=ExtResource("8_od6cd")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -18, 1, 7)
 
-[node name="BlackHole" parent="Mesh" instance=ExtResource("9_fs6t2")]
-transform = Transform3D(1.5, 0, 0, 0, 1.5, 0, 0, 0, 1.5, -18, 4, 7)
-visible = false
+[node name="BlackHole" parent="Mesh" unique_id=83836097 instance=ExtResource("9_fs6t2")]
+transform = Transform3D(2, 0, 0, 0, 2, 0, 0, 0, 2, -18, 4, 7)
 
-[node name="Hud" type="Node" parent="."]
+[node name="Hud" type="Node" parent="." unique_id=1161176283]
 
-[node name="Debug Hud" parent="Hud" instance=ExtResource("7_pvmc8")]
+[node name="Debug Hud" parent="Hud" unique_id=884712222 instance=ExtResource("7_pvmc8")]
 
-[node name="PlayerControler" parent="." instance=ExtResource("7_rjdx8")]
+[node name="PlayerControler" parent="." unique_id=1359135739 instance=ExtResource("7_rjdx8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0)
 collision_mask = 5

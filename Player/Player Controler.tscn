@@ -1,4 +1,4 @@
-[gd_scene load_steps=6 format=3 uid="uid://bk55hv8mne56w"]
+[gd_scene format=3 uid="uid://bk55hv8mne56w"]
 
 [ext_resource type="Script" uid="uid://bqbfk5fuqn5ts" path="res://Player/Functions/player_controler.gd" id="1_2ye63"]
 [ext_resource type="PackedScene" uid="uid://6e37se2harm8" path="res://Player/Camera Controler.tscn" id="2_ofvjj"]
@@ -17,38 +17,38 @@ height = 0.1
 radius = 0.3
 height = 1.05
 
-[node name="PlayerControler" type="CharacterBody3D"]
+[node name="PlayerControler" type="CharacterBody3D" unique_id=1891057623]
 script = ExtResource("1_2ye63")
 
-[node name="Mesh" type="Node3D" parent="."]
+[node name="Mesh" type="Node3D" parent="." unique_id=1176513582]
 
-[node name="MeshInstance3D" type="MeshInstance3D" parent="Mesh"]
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Mesh" unique_id=638820091]
 mesh = SubResource("CapsuleMesh_cmx0w")
 skeleton = NodePath("../..")
 
-[node name="MeshInstance3D2" type="MeshInstance3D" parent="Mesh"]
+[node name="MeshInstance3D2" type="MeshInstance3D" parent="Mesh" unique_id=617635455]
 transform = Transform3D(1, 0, 0, 0, -4.37114e-08, -1, 0, 1, -4.37114e-08, 0.1, 0.27, -0.2)
 mesh = SubResource("CylinderMesh_ofvjj")
 skeleton = NodePath("../..")
 
-[node name="MeshInstance3D3" type="MeshInstance3D" parent="Mesh"]
+[node name="MeshInstance3D3" type="MeshInstance3D" parent="Mesh" unique_id=922629640]
 transform = Transform3D(1, 0, 0, 0, -4.37114e-08, -1, 0, 1, -4.37114e-08, -0.1, 0.27, -0.2)
 mesh = SubResource("CylinderMesh_ofvjj")
 skeleton = NodePath("../..")
 
-[node name="DetectClimbable" type="RayCast3D" parent="Mesh"]
+[node name="DetectClimbable" type="RayCast3D" parent="Mesh" unique_id=2074926519]
 target_position = Vector3(0, 0, -0.5)
 collision_mask = 4
 debug_shape_custom_color = Color(1, 0, 0, 1)
 debug_shape_thickness = 1
 
-[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+[node name="CollisionShape3D" type="CollisionShape3D" parent="." unique_id=1232565789]
 shape = SubResource("CapsuleShape3D_2ye63")
 
-[node name="HurtBox" type="Area3D" parent="."]
+[node name="HurtBox" type="Area3D" parent="." unique_id=1742478358]
 
-[node name="HurtBoxCollision" type="CollisionShape3D" parent="HurtBox"]
+[node name="HurtBoxCollision" type="CollisionShape3D" parent="HurtBox" unique_id=362523746]
 shape = SubResource("CapsuleShape3D_2ye63")
 
-[node name="Camera Controler" parent="." instance=ExtResource("2_ofvjj")]
+[node name="Camera Controler" parent="." unique_id=1642379979 instance=ExtResource("2_ofvjj")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.25, 0)

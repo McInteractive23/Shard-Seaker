@@ -7,6 +7,7 @@ func _ready() -> void:
 	pass # Replace with function body.
 
 	$"../../PlayerControler".Player_Speed.connect(_get_speed)
+	$"../../PlayerControler".Running.connect(_is_running)
 
 # Called every frame. 'delta' is the elapsed time since the previous frame.
 func _process(_delta: float) -> void:
@@ -25,6 +26,9 @@ func _input(event: InputEvent) -> void:
 
 func _get_speed(Player_Speed: float) -> void:
 	$Label2.text = "Speed:" + str(snapped(Player_Speed, 0.01))
+
+func _is_running(Running: bool) -> void:
+	$Label3.text = "Running:" + str(Running).capitalize()
 
 func _on_player_controler_current_speed(_Player_Speed: float) -> void:
 	pass # Replace with function body.

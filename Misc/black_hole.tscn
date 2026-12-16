@@ -1,11 +1,48 @@
-[gd_scene load_steps=5 format=3 uid="uid://b74t2iidvnio0"]
+[gd_scene format=3 uid="uid://b74t2iidvnio0"]
 
-[ext_resource type="Shader" uid="uid://8hgpx2nckfwn" path="res://Misc/black_hole.tres" id="1_w7pd4"]
+[ext_resource type="Shader" uid="uid://l6ogaeiu1b3t" path="res://Misc/black_hole.gdshader" id="1_w7pd4"]
+[ext_resource type="Script" uid="uid://wxudcu7u4bdk" path="res://Misc/black_hole_viewport.gd" id="2_v2hyi"]
+
+[sub_resource type="ViewportTexture" id="ViewportTexture_kg50t"]
+viewport_path = NodePath("StaticBody3D/MeshInstance3D/SubViewport")
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_32a23"]
+resource_local_to_scene = true
 render_priority = 0
 shader = ExtResource("1_w7pd4")
-shader_parameter/scale = 1.0
+shader_parameter/scene_texture = SubResource("ViewportTexture_kg50t")
+shader_parameter/decode_srgb = true
+shader_parameter/inner_circle_size = 0.400000019
+shader_parameter/inner_circle_look = 0
+shader_parameter/inner_circle_feather = 0.30000001425
+shader_parameter/black_core_ratio = 1.0
+shader_parameter/black_edge_softness = 0.0250000011875
+shader_parameter/darkening_strength = 1.0
+shader_parameter/darkening_width = 0.750000035625
+shader_parameter/darkening_falloff = 1.5000000679901202
+shader_parameter/hole_color = Color(0, 0, 0, 1)
+shader_parameter/rim_color = Color(0, 0, 0, 1)
+shader_parameter/rim_energy = 2.000000095
+shader_parameter/rim_size = 0.150000007125
+shader_parameter/portal_mode = 0
+shader_parameter/portal_view_decode_srgb = true
+shader_parameter/portal_zoom = 1.0
+shader_parameter/portal_offset = Vector2(0, 0)
+shader_parameter/portal_rotation = 8.549999989782009e-06
+shader_parameter/portal_brightness = 1.0000000475
+shader_parameter/portal_edge_darken = 0.50000002375
+shader_parameter/lensing_strength = 0.1250000059375
+shader_parameter/lens_softening = 0.30000001425
+shader_parameter/max_deflection = 3.00000011875
+shader_parameter/hide_mirrored_view = false
+shader_parameter/mirror_fade = 0.4
+shader_parameter/lens_antialias = true
+shader_parameter/screen_size_scaling = 0.50000002375
+shader_parameter/reference_screen_size = 0.15000000549505998
+shader_parameter/depth_fade = 1.0000000475
+shader_parameter/fade_when_camera_inside = false
+shader_parameter/inside_fade_width = 0.20000000880148
+shader_parameter/debug_view = 0
 
 [sub_resource type="SphereMesh" id="SphereMesh_32a23"]
 material = SubResource("ShaderMaterial_32a23")
@@ -13,17 +50,45 @@ flip_faces = true
 radial_segments = 32
 rings = 16
 
+[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_yl4aa"]
+sky_horizon_color = Color(0.66224277, 0.6717428, 0.6867428, 1)
+ground_horizon_color = Color(0.66224277, 0.6717428, 0.6867428, 1)
+
+[sub_resource type="Sky" id="Sky_xp3ia"]
+sky_material = SubResource("ProceduralSkyMaterial_yl4aa")
+
+[sub_resource type="Environment" id="Environment_b38mx"]
+background_mode = 2
+sky = SubResource("Sky_xp3ia")
+
 [sub_resource type="SphereShape3D" id="SphereShape3D_w7pd4"]
 
-[node name="BlackHole" type="Node3D"]
+[node name="BlackHole" type="Node3D" unique_id=400206355]
 
-[node name="StaticBody3D" type="StaticBody3D" parent="."]
+[node name="StaticBody3D" type="StaticBody3D" parent="." unique_id=1831420958]
 collision_layer = 0
 collision_mask = 0
 
-[node name="MeshInstance3D" type="MeshInstance3D" parent="StaticBody3D"]
+[node name="MeshInstance3D" type="MeshInstance3D" parent="StaticBody3D" unique_id=1729454232 node_paths=PackedStringArray("sub_viewport", "sub_camera")]
+process_priority = 1000
+transform = Transform3D(0.75, 0, 0, 0, 0.75, 0, 0, 0, 0.75, 0, 0, 0)
+layers = 524288
 mesh = SubResource("SphereMesh_32a23")
+script = ExtResource("2_v2hyi")
+sub_viewport = NodePath("SubViewport")
+sub_camera = NodePath("SubViewport/Camera3D")
 
-[node name="CollisionShape3D" type="CollisionShape3D" parent="StaticBody3D"]
+[node name="SubViewport" type="SubViewport" parent="StaticBody3D/MeshInstance3D" unique_id=519869359]
+size = Vector2i(1620, 1017)
+render_target_update_mode = 4
+
+[node name="Camera3D" type="Camera3D" parent="StaticBody3D/MeshInstance3D/SubViewport" unique_id=917136268]
+transform = Transform3D(0.4885957, -0.26895973, 0.8300211, 0, 0.95130223, 0.3082597, -0.8725104, -0.15061434, 0.46480218, 0.36033273, 0.13382317, 0.20178217)
+cull_mask = 252182527
+environment = SubResource("Environment_b38mx")
+current = true
+fov = 70.01
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="StaticBody3D" unique_id=148836676]
 shape = SubResource("SphereShape3D_w7pd4")
 disabled = true

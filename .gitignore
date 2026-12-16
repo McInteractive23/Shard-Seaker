@@ -1,5 +1,7 @@
 # Godot 4+ specific ignores
 .godot/
+/addons/
+/Misc/Backup/
 
 # Godot-specific ignores
 .import/

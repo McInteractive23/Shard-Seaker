@@ -1,4 +1,4 @@
-[gd_scene load_steps=3 format=3 uid="uid://dx6nbjp0rojtn"]
+[gd_scene format=3 uid="uid://dx6nbjp0rojtn"]
 
 [ext_resource type="Script" uid="uid://biwnnsrumt384" path="res://Hud/debug_hud.gd" id="1_4q5du"]
 
@@ -6,18 +6,25 @@
 font_size = 12
 font_color = Color(0, 0, 0, 1)
 
-[node name="Debug" type="CanvasLayer"]
+[node name="Debug" type="CanvasLayer" unique_id=674036769]
 script = ExtResource("1_4q5du")
 
-[node name="Label" type="Label" parent="."]
+[node name="Label" type="Label" parent="." unique_id=652437443]
 offset_right = 60.0
 offset_bottom = 25.0
 text = "Fps:"
 label_settings = SubResource("LabelSettings_4q5du")
 
-[node name="Label2" type="Label" parent="."]
+[node name="Label2" type="Label" parent="." unique_id=1793414415]
 offset_top = 16.0
 offset_right = 60.0
 offset_bottom = 41.0
 text = "Speed:"
+label_settings = SubResource("LabelSettings_4q5du")
+
+[node name="Label3" type="Label" parent="." unique_id=2141906345]
+offset_top = 32.0
+offset_right = 60.0
+offset_bottom = 57.0
+text = "Running:"
 label_settings = SubResource("LabelSettings_4q5du")
