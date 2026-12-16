@@ -69,6 +69,8 @@ var _Coyote_Timer: float = 0.0
 var _Jump_Buffer_Timer: float = 0.0
 
 var Is_Gripping: bool = false
+var _Prev_Gripping: bool = false
+var _Release_Hold: float = 0.0
 var _Grip_Normal: Vector3 = Vector3.UP
 
 func _ready() -> void:
@@ -86,6 +88,12 @@ func _ready() -> void:
 func _physics_process(delta: float) -> void:
 	
 	Climb_Logic(delta)
+	# Detect a grip release this frame; hold the mesh facing briefly so the
+	# climb-to-ground transition eases out instead of snapping to a new target.
+	if _Prev_Gripping and not Is_Gripping:
+		_Release_Hold = 0.05
+	_Prev_Gripping = Is_Gripping
+	_Release_Hold = max(0.0, _Release_Hold - delta)
 	if not Is_Gripping:
 		Movement_Logic(delta)
 	Jump_Logic(delta)
@@ -120,7 +128,7 @@ func Movement_Logic(delta: float) -> void:
 	Speed = Horizontal_Movement.length()
 	emit_signal("Player_Speed", Speed)
 
-	if Movement_Input != Vector2.ZERO:
+	if Movement_Input != Vector2.ZERO and _Release_Hold <= 0.0:
 		var Max_Speed : float = Current_Speed
 		# Movement is your current velocity scaled to base speed (used for rotation)
 		var Movement : Vector2 = Horizontal_Movement / Base_Speed
@@ -222,8 +230,8 @@ func Climb_Move(delta: float) -> void:
 		Climb_Direction = Climb_Direction.normalized()
 	# Tangential travel plus a constant push into the surface to keep contact.
 	velocity = Climb_Direction * Climb_Speed - _Grip_Normal * Grip_Stick_Speed
-	var Tangential_Speed: float = (velocity + _Grip_Normal * Grip_Stick_Speed).length()
-	Player_Speed.emit(Tangential_Speed)
+	var Tangential: Vector3 = velocity + _Grip_Normal * Grip_Stick_Speed
+	Player_Speed.emit(Tangential.length())
 	# Face the surface so the DetectClimbable ray (child of $Mesh) stays on it.
 	# Mesh forward is -Z; the yaw aiming -Z at the surface is atan2(n.x, n.z).
 	const GRIP_ROT_SPEED: float = 16.0

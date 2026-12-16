@@ -205,10 +205,10 @@ transform = Transform3D(0.965926, 0, 0.258819, 0, 1, 0, -0.258819, 0, 0.965926, 
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -12.5, 2, 12.5)
 
 [node name="Purple Round Wall" parent="Mesh/ClimbeableTree" unique_id=1305471187 instance=ExtResource("8_od6cd")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -18, 1, 7)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -18, 2, 7)
 
 [node name="BlackHole" parent="Mesh" unique_id=83836097 instance=ExtResource("9_fs6t2")]
-transform = Transform3D(2, 0, 0, 0, 2, 0, 0, 0, 2, -18, 4, 7)
+transform = Transform3D(2, 0, 0, 0, 2, 0, 0, 0, 2, -18, 5, 7)
 
 [node name="Hud" type="Node" parent="." unique_id=1161176283]
 
