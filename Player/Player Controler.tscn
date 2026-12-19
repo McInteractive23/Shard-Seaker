@@ -37,10 +37,28 @@ mesh = SubResource("CylinderMesh_ofvjj")
 skeleton = NodePath("../..")
 
 [node name="DetectClimbable" type="RayCast3D" parent="Mesh" unique_id=2074926519]
-target_position = Vector3(0, 0, -0.5)
+target_position = Vector3(0, 0, -0.75)
 collision_mask = 4
 debug_shape_custom_color = Color(1, 0, 0, 1)
-debug_shape_thickness = 1
+
+[node name="SecondaryDetectClimbable" type="RayCast3D" parent="Mesh" unique_id=563597412]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.5, 0)
+target_position = Vector3(0, 0, -0.5)
+collision_mask = 4
+
+[node name="DetectFloor" type="RayCast3D" parent="Mesh" unique_id=332830614]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.5, 0)
+target_position = Vector3(0, -0.2, 0)
+
+[node name="AimRay1" type="RayCast3D" parent="Mesh" unique_id=875600861]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.2, 0, 0)
+target_position = Vector3(0, 0, -1)
+collision_mask = 4
+
+[node name="AimRay2" type="RayCast3D" parent="Mesh" unique_id=1818772871]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.2, 0, 0)
+target_position = Vector3(0, 0, -1)
+collision_mask = 4
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="." unique_id=1232565789]
 shape = SubResource("CapsuleShape3D_2ye63")

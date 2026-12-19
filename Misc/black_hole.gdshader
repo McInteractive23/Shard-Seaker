@@ -233,7 +233,6 @@ void fragment() {
 	float captured_amt = 0.0;
 	float ray_bend = 0.0;
 	float b_n = 1.0; // closest approach to the centre as a fraction of the sphere radius
-	vec3 portal_off = vec3(0.0); // from the ray's closest point to the centre (places the portal picture)
 
 	if (has_sphere && !occluded) {
 		// Closest approach of the ray's whole line to the centre. t_closest is how far along
@@ -243,7 +242,6 @@ void fragment() {
 		float t_closest = dot(to_centre, ray_dir);
 		vec3 offset_to_centre = bh_centre - (ray_origin + ray_dir * t_closest);
 		float b_line = length(offset_to_centre);
-		portal_off = offset_to_centre;
 
 		// Closest approach of the part of the ray in FRONT of the camera. If the closest point
 		// is behind the camera, the nearest the ray ever gets is where it starts. Without this,
@@ -353,10 +351,21 @@ void fragment() {
 	// ═══════════════════════════════════════════════════════════
 	vec3 portal_color = hole_color.rgb;
 	if (portal_mode != 0) {
-		// Where this pixel is inside the circle, as -1..1 across it (x right, y up), measured on
-		// the plane facing the camera
-		float circle_radius = max(hz * sphere_radius, 0.0001);
-		vec2 circle_pos = -vec2(dot(portal_off, INV_VIEW_MATRIX[0].xyz), dot(portal_off, INV_VIEW_MATRIX[1].xyz)) / circle_radius;
+		// The picture sits on a flat disc through the hole's centre that faces the camera, so it
+		// stays flat and undistorted however close you are. circle_pos = where this pixel is on
+		// that disc, as -1..1 across it (x right, y up), with the black circle's edge at 1.
+		vec3 to_c = bh_centre - ray_origin;
+		float cam_dist = max(length(to_c), 0.0001);
+		vec3 disc_fwd = to_c / cam_dist;
+		float facing_dot = max(dot(ray_dir, disc_fwd), 0.0001);
+		vec3 on_disc = ray_origin + ray_dir * (cam_dist / facing_dot) - bh_centre;
+		vec3 disc_right = normalize(INV_VIEW_MATRIX[0].xyz - disc_fwd * dot(INV_VIEW_MATRIX[0].xyz, disc_fwd));
+		vec3 disc_up = cross(disc_right, disc_fwd);
+		// The black circle's edge is the ray that just touches radius hz*R; where that ray crosses
+		// the disc is slightly further out than hz*R, so scale by that instead
+		float edge_sin = clamp(hz * sphere_radius / cam_dist, 0.0, 0.99);
+		float disc_radius = max(hz * sphere_radius / sqrt(1.0 - edge_sin * edge_sin), 0.0001);
+		vec2 circle_pos = vec2(dot(on_disc, disc_right), dot(on_disc, disc_up)) / disc_radius;
 
 		// Picture coordinates for the fitted modes
 		float rot = radians(portal_rotation);

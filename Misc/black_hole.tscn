@@ -3,14 +3,14 @@
 [ext_resource type="Shader" uid="uid://l6ogaeiu1b3t" path="res://Misc/black_hole.gdshader" id="1_w7pd4"]
 [ext_resource type="Script" uid="uid://wxudcu7u4bdk" path="res://Misc/black_hole_viewport.gd" id="2_v2hyi"]
 
-[sub_resource type="ViewportTexture" id="ViewportTexture_kg50t"]
+[sub_resource type="ViewportTexture" id="ViewportTexture_v2hyi"]
 viewport_path = NodePath("StaticBody3D/MeshInstance3D/SubViewport")
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_32a23"]
 resource_local_to_scene = true
 render_priority = 0
 shader = ExtResource("1_w7pd4")
-shader_parameter/scene_texture = SubResource("ViewportTexture_kg50t")
+shader_parameter/scene_texture = SubResource("ViewportTexture_v2hyi")
 shader_parameter/decode_srgb = true
 shader_parameter/inner_circle_size = 0.400000019
 shader_parameter/inner_circle_look = 0
@@ -50,16 +50,16 @@ flip_faces = true
 radial_segments = 32
 rings = 16
 
-[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_yl4aa"]
+[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_n0i8h"]
 sky_horizon_color = Color(0.66224277, 0.6717428, 0.6867428, 1)
 ground_horizon_color = Color(0.66224277, 0.6717428, 0.6867428, 1)
 
-[sub_resource type="Sky" id="Sky_xp3ia"]
-sky_material = SubResource("ProceduralSkyMaterial_yl4aa")
+[sub_resource type="Sky" id="Sky_kg50t"]
+sky_material = SubResource("ProceduralSkyMaterial_n0i8h")
 
-[sub_resource type="Environment" id="Environment_b38mx"]
+[sub_resource type="Environment" id="Environment_yl4aa"]
 background_mode = 2
-sky = SubResource("Sky_xp3ia")
+sky = SubResource("Sky_kg50t")
 
 [sub_resource type="SphereShape3D" id="SphereShape3D_w7pd4"]
 
@@ -79,13 +79,13 @@ sub_viewport = NodePath("SubViewport")
 sub_camera = NodePath("SubViewport/Camera3D")
 
 [node name="SubViewport" type="SubViewport" parent="StaticBody3D/MeshInstance3D" unique_id=519869359]
-size = Vector2i(1620, 1017)
+size = Vector2i(1750, 1017)
 render_target_update_mode = 4
 
 [node name="Camera3D" type="Camera3D" parent="StaticBody3D/MeshInstance3D/SubViewport" unique_id=917136268]
-transform = Transform3D(0.4885957, -0.26895973, 0.8300211, 0, 0.95130223, 0.3082597, -0.8725104, -0.15061434, 0.46480218, 0.36033273, 0.13382317, 0.20178217)
-cull_mask = 252182527
-environment = SubResource("Environment_b38mx")
+transform = Transform3D(0.96363807, 0.20826036, -0.16741954, 0, 0.62654454, 0.7793856, 0.2672109, -0.7510457, 0.6037622, -0.15779382, 0.73457545, 0.56904924)
+cull_mask = 151519231
+environment = SubResource("Environment_yl4aa")
 current = true
 fov = 70.01
 

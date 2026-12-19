@@ -11,6 +11,7 @@
 [ext_resource type="PackedScene" uid="uid://bk55hv8mne56w" path="res://Player/Player Controler.tscn" id="7_rjdx8"]
 [ext_resource type="PackedScene" uid="uid://ctrbobpg3ub3k" path="res://Levels/Dev Maps/Dev Objects/purple_round_wall.tscn" id="8_od6cd"]
 [ext_resource type="PackedScene" uid="uid://b74t2iidvnio0" path="res://Misc/black_hole.tscn" id="9_fs6t2"]
+[ext_resource type="PackedScene" uid="uid://cjo1qgvcm5io7" path="res://Levels/Dev Maps/Dev Objects/curved_ramp.tscn" id="9_gyqv2"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_j5ncr"]
 sky_top_color = Color(0.493, 0.52925, 0.58, 1)
@@ -206,6 +207,9 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -12.5, 2, 12.5)
 
 [node name="Purple Round Wall" parent="Mesh/ClimbeableTree" unique_id=1305471187 instance=ExtResource("8_od6cd")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -18, 2, 7)
+
+[node name="Curved Ramp" parent="Mesh/ClimbeableTree" unique_id=1660865783 instance=ExtResource("9_gyqv2")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -18, 0.5, -8)
 
 [node name="BlackHole" parent="Mesh" unique_id=83836097 instance=ExtResource("9_fs6t2")]
 transform = Transform3D(2, 0, 0, 0, 2, 0, 0, 0, 2, -18, 5, 7)
