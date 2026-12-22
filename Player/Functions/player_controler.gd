@@ -43,8 +43,11 @@ var Transition_Speed : float = 16.0
 @export var Release_Push_Speed: float = 5.0
 ## Upward boost when jumping off.
 @export var Release_Up_Speed: float = 4.0
-## Release the grip if the surface normal changes more than this in one frame (slipped).
-@export var Max_Grip_Tilt_Degrees: float = 60.0
+## Upper bound for trusting the main grip ray when NO corner transition was found.
+## Normal changes up to this many degrees are accepted as an immediate surface update
+## (legacy behaviour). It no longer releases the grip by itself — a 90-degree change may
+## be a valid corner and is handled by the virtual-corner system instead.
+@export var Max_Grip_Tilt_Degrees: float = 105.0
 ## Gently swing the camera behind the player while gripping so it faces the surface.
 @export var Auto_Orient_Camera: bool = true
 ## How fast the camera auto-orientation follows (higher = snappier).
@@ -62,6 +65,26 @@ var Transition_Speed : float = 16.0
 ## How fast the eased snap approaches the surface during the transition (higher = snappier).
 @export var Climb_Snap_Approach_Speed: float = 4.0
 
+@export_group("Virtual Corners")
+## Speed at which the controller walks the player to the arc start during a corner transition.
+@export var Corner_Approach_Speed: float = 5.0
+## Reject the corner candidate if the player is farther than this from the arc start point.
+@export var Corner_Approach_Max_Distance: float = 0.9
+## Duration of the circular turn around the shared edge (eased with smoothstep).
+@export var Corner_Transition_Duration: float = 0.20
+## How long a contact loss (ray miss with no corner found) may persist before releasing.
+@export var Corner_Contact_Grace_Time: float = 0.12
+## Reject corner candidates whose face angle is below this (too shallow to be a corner).
+@export var Min_Corner_Angle_Degrees: float = 25.0
+## Reject corner candidates whose face angle is above this (too flat / opposing faces).
+@export var Max_Corner_Angle_Degrees: float = 145.0
+## Per-frame normal changes up to this count as smooth surface following (not a corner).
+## Curved geometry updates gradually; larger changes trigger corner validation instead.
+@export var Smooth_Surface_Max_Normal_Step_Degrees: float = 20.0
+## Reject the corner if either detected hit point is farther than this from the calculated
+## shared edge (the two planes must describe faces that actually meet near the player).
+@export var Max_Hit_Distance_From_Edge: float = 0.9
+
 @onready var jump_velocity : float = ((2.0 * jump_height) / jump_time_to_peak) * -1.0
 @onready var jump_gravity : float = ((-2.0 * jump_height) / (jump_time_to_peak * jump_time_to_peak)) * -1.0
 @onready var fall_gravity : float = ((-2.0 * jump_height) / (jump_time_to_descent * jump_time_to_descent)) * -1.0
@@ -74,19 +97,32 @@ const CLIMBABLE_LAYER_MASK: int = 1 << (CLIMBABLE_LAYER_INDEX - 1)
 const WORLD_LAYER_MASK: int = 1
 
 @onready var tree_node: Node = get_node_or_null("../Mesh/ClimbeableTree")
+## Controller-owned probe frame. All climb rays live under this node so their query
+## directions are set by the controller, never by the rotating visual Mesh.
+@onready var climb_probe: Node3D = get_node_or_null("ClimbProbe")
 ## Primary grip ray (DetectClimbable) — the ONLY ray allowed to start a climb.
-@onready var ray: RayCast3D = get_node("Mesh/DetectClimbable") as RayCast3D
+@onready var ray: RayCast3D = get_node_or_null("ClimbProbe/DetectClimbable") as RayCast3D
 ## Secondary grip ray (SecondaryDetectClimbable), fired low near the feet. Assists only:
-## it can release a grip but never starts one, so it cannot feed back into auto-gripping.
-@onready var secondary_ray: RayCast3D = get_node_or_null("Mesh/SecondaryDetectClimbable") as RayCast3D
+## it can contribute contact evidence but never starts one, so it cannot feed back into
+## auto-gripping. A single miss is no longer an instant release (grace period instead).
+@onready var secondary_ray: RayCast3D = get_node_or_null("ClimbProbe/SecondaryDetectClimbable") as RayCast3D
 ## Downward floor ray (DetectFloor). Assists only: it releases a grip once the player has
-## left the ground and then touches it again. It never starts a climb.
-@onready var floor_ray: RayCast3D = get_node_or_null("Mesh/DetectFloor") as RayCast3D
+## left the ground and then touches it again. It never starts a climb and is never a
+## corner detector.
+@onready var floor_ray: RayCast3D = get_node_or_null("ClimbProbe/DetectFloor") as RayCast3D
+## Leading corner probes: offset to the sides and aimed ~30 degrees INWARD (toward the
+## opposite side). The adjacent face of a convex corner is occluded from the current face's
+## side, so the probes rely on their lateral offset: once the player is within ~0.3 of the
+## edge, the side probe is already past the corner plane and its inward-aimed ray sees the
+## adjacent face's front. They detect candidates; they never set _Grip_Normal directly.
+@onready var corner_left: RayCast3D = get_node_or_null("ClimbProbe/CornerProbeLeft") as RayCast3D
+@onready var corner_right: RayCast3D = get_node_or_null("ClimbProbe/CornerProbeRight") as RayCast3D
 ## Two offset aim raycasts that drive the walk-to-face mesh rotation. Averaging their
 ## collision normals (the bisector) gives a stable facing direction at box corners, where a
 ## single ray's normal flips between the two faces and causes a rotation feedback loop.
-@onready var aim_ray_1: RayCast3D = get_node_or_null("Mesh/AimRay1") as RayCast3D
-@onready var aim_ray_2: RayCast3D = get_node_or_null("Mesh/AimRay2") as RayCast3D
+## They are NOT used to select the active climbing surface.
+@onready var aim_ray_1: RayCast3D = get_node_or_null("ClimbProbe/AimRay1") as RayCast3D
+@onready var aim_ray_2: RayCast3D = get_node_or_null("ClimbProbe/AimRay2") as RayCast3D
 
 var _Jumps_Used: int = 0
 var _Coyote_Timer: float = 0.0
@@ -95,11 +131,29 @@ var _Jump_Buffer_Timer: float = 0.0
 var Is_Gripping: bool = false
 var _Prev_Gripping: bool = false
 var _Release_Hold: float = 0.0
+## The surface currently controlling climbing: point on the face, outward normal, and the
+## physics body it belongs to. All three are captured together at grip start and only
+## change through deliberate surface updates or completed corner transitions.
+var _Grip_Point: Vector3 = Vector3.ZERO
 var _Grip_Normal: Vector3 = Vector3.UP
-## Saved collision_mask so it can be restored when the grip ends.
-var _Saved_Collision_Mask: int = 0
+var _Grip_Collider: Object = null
+## Temporary contact-loss timer. A single ray miss is not an immediate release.
+var _Contact_Lost_Timer: float = 0.0
+## Virtual corner transition state. The active surface changes ONLY when a corner
+## transition is deliberately begun and completed — a ray changing its hit is not, by
+## itself, permission to switch surfaces.
+var _Corner_Phase: CornerPhase = CornerPhase.NONE
+var _Corner_Edge_Point: Vector3 = Vector3.ZERO
+var _Corner_Edge_Axis: Vector3 = Vector3.UP
+var _Corner_From_Normal: Vector3 = Vector3.UP
+var _Corner_To_Normal: Vector3 = Vector3.UP
+var _Corner_Angle: float = 0.0
+var _Corner_Radius: float = 0.0
+var _Corner_Progress: float = 0.0
 ## Capsule radius, cached in _ready so the grip snap holds the right contact distance.
 var _Capsule_Radius: float = 0.3
+## The climbable body currently ignored via collision exception while gripping.
+var _Grip_Physics_Body: PhysicsBody3D = null
 ## Counts down the walk-to-climb transition. While > 0 the snap eases toward the surface
 ## instead of snapping instantly, so walking into a wall glides onto it (no teleport).
 var _Grip_Transition_Timer: float = 0.0
@@ -107,12 +161,26 @@ var _Grip_Transition_Timer: float = 0.0
 ## only releases on the floor AGAIN after this is set, so starting a climb while already
 ## standing on the floor does not immediately let go.
 var _Floor_Left: bool = false
+## Dev diagnostics: throttled message timestamps and the 1 Hz status-line accumulator.
+var _Dev_Throttle_Times: Dictionary = {}
+var _Dev_Heartbeat_Timer: float = 0.0
+
+enum CornerPhase {
+	NONE,
+	APPROACH_EDGE,
+	TURN_AROUND_EDGE
+}
+## Dev diagnostics: phase names indexed by CornerPhase value (GDScript 4 enums have no .keys member).
+const _Dev_Phase_Names: Array[String] = ["NONE", "APPROACH_EDGE", "TURN_AROUND_EDGE"]
 
 func _ready() -> void:
 	if tree_node == null:
-		push_warning("ClimbeableTree not found at ../Mesh/ClimbeableTree — adjust path if needed.")
+		push_warning(_Dev_Time_Prefix() + "ClimbeableTree not found at ../Mesh/ClimbeableTree — adjust path if needed.")
+	if climb_probe == null:
+		push_error(_Dev_Time_Prefix() + "ClimbProbe node not found under PlayerControler — the climb rays must live under it.")
+		return
 	if ray == null:
-		push_error("RayCast3D not found at Mesh/DetectClimbable — fix path in script.")
+		push_error(_Dev_Time_Prefix() + "RayCast3D not found at ClimbProbe/DetectClimbable — fix path in script/scene.")
 		return
 
 	ray.enabled = true
@@ -120,25 +188,39 @@ func _ready() -> void:
 	ray.force_raycast_update()
 
 	# Secondary climb ray: same climbable mask (bit 3), fired low so it tracks the feet.
-	# It never starts a grip (see Climb_Logic); it only helps release one. Bit 3 cannot hit
-	# the player (the player sits on bit 1), so no exception is needed here.
+	# It never starts a grip (see Climb_Logic); it only contributes contact evidence.
+	# Bit 3 cannot hit the player (the player sits on bit 1), so no exception is needed here.
 	if secondary_ray != null:
 		secondary_ray.enabled = true
 		secondary_ray.collision_mask = CLIMBABLE_LAYER_MASK
 		secondary_ray.force_raycast_update()
 	else:
-		push_warning("SecondaryDetectClimbable not found under Mesh — secondary grip checks disabled.")
+		push_warning(_Dev_Time_Prefix() + "SecondaryDetectClimbable not found under ClimbProbe — secondary grip checks disabled.")
 
 	# Floor ray: world mask (bit 1) so it senses the ground below. The player shares bit 1,
-	# so the player's own capsule must be excluded or the ray would hit itself. Its parent is
-	# Mesh (a plain Node3D), so exclude_parent cannot help — use add_exception instead.
+	# so the player's own capsule must be excluded or the ray would hit itself — use add_exception.
 	if floor_ray != null:
 		floor_ray.enabled = true
 		floor_ray.collision_mask = WORLD_LAYER_MASK
 		floor_ray.add_exception(self)
 		floor_ray.force_raycast_update()
 	else:
-		push_warning("DetectFloor not found under Mesh — floor release checks disabled.")
+		push_warning(_Dev_Time_Prefix() + "DetectFloor not found under ClimbProbe — floor release checks disabled.")
+
+	# Corner probes: climbable mask (bit 3), offset to the sides, aimed inward. Enabled state
+	# is managed by _Apply_Ray_States (they only run while gripping).
+	if corner_left != null:
+		corner_left.enabled = true
+		corner_left.collision_mask = CLIMBABLE_LAYER_MASK
+		corner_left.force_raycast_update()
+	else:
+		push_warning(_Dev_Time_Prefix() + "CornerProbeLeft not found under ClimbProbe — left corner detection disabled.")
+	if corner_right != null:
+		corner_right.enabled = true
+		corner_right.collision_mask = CLIMBABLE_LAYER_MASK
+		corner_right.force_raycast_update()
+	else:
+		push_warning(_Dev_Time_Prefix() + "CornerProbeRight not found under ClimbProbe — right corner detection disabled.")
 
 	# Two aim raycasts: climbable mask, fired forward. Their normals are averaged for a
 	# stable facing direction (see _Get_Aim_Normal).
@@ -170,47 +252,84 @@ func _Find_Capsule_Radius(node: Node) -> float:
 	return 0.0
 
 func _physics_process(delta: float) -> void:
-	
+	# 1 Hz diagnostic status line while Dev_Print is on (see _Dev_Status_Line).
+	if Dev_Print:
+		_Dev_Heartbeat_Timer += delta
+		if _Dev_Heartbeat_Timer >= 1.0:
+			_Dev_Heartbeat_Timer = 0.0
+			_Dev_Status_Line()
+	# Point the probe frame BEFORE any ray logic runs this tick: toward the active surface
+	# while gripping, toward camera-relative movement intent otherwise. The mesh may rotate
+	# freely for visuals without changing query directions.
+	_Update_Probe_Frame()
+
 	Climb_Logic(delta)
 	# Detect a grip release this frame; hold the mesh facing briefly so the
 	# climb-to-ground transition eases out instead of snapping to a new target.
 	if _Prev_Gripping and not Is_Gripping:
 		_Release_Hold = 0.05
 	_Prev_Gripping = Is_Gripping
-	_Release_Hold = max(0.0, _Release_Hold - delta)
+	_Release_Hold = maxf(0.0, _Release_Hold - delta)
 	if not Is_Gripping:
 		Movement_Logic(delta)
 	Jump_Logic(delta)
-	
+
+	if _Corner_Phase != CornerPhase.NONE:
+		# The virtual path owns the player's position this tick. Run a no-input physics step
+		# (ordinary world geometry still collides; the gripped body is excluded), then advance
+		# the corner. Climb_Snap() is skipped so nothing fights the arc.
+		velocity = Vector3.ZERO
+		move_and_slide()
+		_Update_Virtual_Corner(delta)
+		return
+
 	move_and_slide()
 	# After the move, hold the capsule at contact distance from the surface using the
-	# grip ray. Position-based contact replaces the old velocity stick-push, so the
-	# capsule is never swept into the concave trimesh (prevents edge-catching on curves).
+	# CACHED grip sample chosen earlier this tick (no second uncontrolled ray refresh).
 	if Is_Gripping:
 		Climb_Snap(delta)
 
-## Centralise grip transitions so the collision mask is saved/restored correctly.
-func _Set_Gripping(Gripping: bool) -> void:
+## Centralise grip transitions so the collision exception and ray states are handled correctly.
+func _Set_Gripping(Gripping: bool, Reason: String = "") -> void:
 	if Gripping == Is_Gripping:
 		return
 	Is_Gripping = Gripping
 	if Gripping:
-		# Disable collision while climbing. The climbable wall sits on collision bit 1
-		# (shared with the world) AND bit 3, so masking out a single bit cannot isolate
-		# it. Dropping the mask to 0 stops move_and_slide from ever sweeping the capsule
-		# against the concave trimesh; Climb_Snap() keeps contact instead. The grip ray
-		# has its own mask (bit 3), so it still detects the surface.
-		_Saved_Collision_Mask = collision_mask
-		collision_mask = 0
-		# Begin the eased walk-to-climb transition, and arm the floor-release edge logic
-		# (starting on the floor must not immediately release — see Climb_Logic).
+		# Ignore ONLY the gripped physics body via a collision exception instead of dropping
+		# collision_mask to 0. The player keeps colliding with ordinary world geometry (floor,
+		# other bodies), so test_move() during corner transitions can still block the path, and
+		# the grounded walk-away rule below can actually fire. The climb rays have their own
+		# masks and are unaffected by body exceptions.
 		_Grip_Transition_Timer = Climb_Grip_Transition_Time
 		_Floor_Left = false
+		_Contact_Lost_Timer = 0.0
+		_Ignore_Active_Climb_Body()
 	else:
-		collision_mask = _Saved_Collision_Mask
+		_Restore_Active_Climb_Body()
+		_Corner_Phase = CornerPhase.NONE
+		_Corner_Progress = 0.0
+		_Contact_Lost_Timer = 0.0
+		_Grip_Collider = null
 
 	# Update ray enabled/visible states for the new grip state (see _Apply_Ray_States).
 	_Apply_Ray_States()
+	if Gripping:
+		_Dev("GRIP START  collider=" + _Collider_Name(_Grip_Collider) + " normal=" + str(_Grip_Normal) + " point=" + str(_Grip_Point))
+	else:
+		_Dev("GRIP END    reason=" + (Reason if Reason != "" else "unspecified"))
+
+## Add a collision exception for the body currently gripped so move_and_slide/test_move
+## never sweep the capsule against it (prevents edge-catching on concave trimeshes).
+func _Ignore_Active_Climb_Body() -> void:
+	_Grip_Physics_Body = _Grip_Collider as PhysicsBody3D
+	if _Grip_Physics_Body != null and is_instance_valid(_Grip_Physics_Body):
+		add_collision_exception_with(_Grip_Physics_Body)
+
+## Remove the collision exception when the grip ends.
+func _Restore_Active_Climb_Body() -> void:
+	if is_instance_valid(_Grip_Physics_Body):
+		remove_collision_exception_with(_Grip_Physics_Body)
+	_Grip_Physics_Body = null
 
 func Movement_Logic(delta: float) -> void:
 	# read input and rotate by camera yaw (assumes camera.global_rotation.y is in radians)
@@ -283,9 +402,10 @@ func Climb_Logic(delta: float) -> void:
 		World_Horizontal = World_Horizontal.normalized()
 
 	if not Is_Gripping:
-		# Auto-grip: ONLY the primary DetectClimbable ray may start a climb. The secondary
-		# and floor rays never initiate a grip (they only assist/release), so there is no
-		# feedback loop between detection and movement.
+		# Auto-grip: ONLY the primary DetectClimbable ray may start a climb. The secondary,
+		# floor and corner rays never initiate a grip, so there is no feedback loop between
+		# detection and movement. Capture the whole active surface (point, normal, collider)
+		# together before the grip starts.
 		if ray.is_colliding() and Has_Input:
 			var Surface_Normal: Vector3 = ray.get_collision_normal()
 			var Toward_Surface: Vector3 = Vector3(-Surface_Normal.x, 0.0, -Surface_Normal.z)
@@ -294,34 +414,64 @@ func Climb_Logic(delta: float) -> void:
 				# snap eases the last few centimetres instead of teleporting across the gap.
 				var Hit_Dist: float = (global_position - ray.get_collision_point()).dot(Surface_Normal)
 				if Hit_Dist <= Grip_Start_Reach:
-					_Grip_Normal = Surface_Normal
+					_Grip_Point = ray.get_collision_point()
+					_Grip_Normal = Surface_Normal.normalized()
+					_Grip_Collider = ray.get_collider()
+					_Set_Probe_Facing(-_Grip_Normal)
 					_Jumps_Used = 0   # grabbing a surface restores your jumps
 					_Set_Gripping(true)
 					Climb_Move(delta)
 		return
 
-	# --- Already gripping: hold, release, or keep climbing ---
-	# Refresh the assist rays so this frame's release checks read current results.
+	# --- Already gripping ---
+	# While a virtual corner transition is active, the corner updater owns position and
+	# normal; skip all surface/contact processing this tick.
+	if _Corner_Phase != CornerPhase.NONE:
+		return
+
+	# Refresh the assist rays so this frame's checks read current results.
 	if secondary_ray != null:
 		secondary_ray.force_raycast_update()
 	if floor_ray != null:
 		floor_ray.force_raycast_update()
 
-	# Release if the primary ray loses the surface.
-	if not ray.is_colliding():
-		_Set_Gripping(false)   # surface ended / walked off an edge
-		return
-	# Release if the secondary (feet-level) ray no longer sees the climbable surface.
-	if secondary_ray != null and not secondary_ray.is_colliding():
-		_Set_Gripping(false)   # feet left the climbable surface
-		return
+	# 1. Accept only a smooth continuation of the active face (small normal step on the
+	#    same collider). A large change is NOT accepted here — corner validation gets a chance.
+	var Surface_Updated: bool = _Try_Update_Active_Surface_From_Main_Ray()
 
-	var New_Normal: Vector3 = ray.get_collision_normal()
-	var Tilt_Degrees: float = rad_to_deg(acos(clamp(_Grip_Normal.dot(New_Normal), -1.0, 1.0)))
-	if Tilt_Degrees > Max_Grip_Tilt_Degrees:
-		_Set_Gripping(false)   # surface changed too much - slipped off
+	# 2. The main ray did not smoothly continue → look for the adjacent face with the
+	#    leading corner probes (leading side first based on steering direction).
+	var Corner_Started: bool = false
+	if not Surface_Updated:
+		Corner_Started = _Try_Find_Corner_Candidate()
+
+	# 3. Fallback: the main ray itself already sees a face on the same collider. Offer it as
+	#    a corner candidate; if corner validation fails but the change is within the legacy
+	#    tilt cap, accept it as an immediate surface update (prevents the stored normal from
+	#    going stale on faceted geometry where no corner exists).
+	var Fallback_Updated: bool = false
+	if not Surface_Updated and not Corner_Started:
+		if ray.is_colliding() and ray.get_collider() == _Grip_Collider:
+			var Hit_Normal: Vector3 = ray.get_collision_normal().normalized()
+			var Hit_Point: Vector3 = ray.get_collision_point()
+			var Angle_Degrees: float = rad_to_deg(acos(clamp(_Grip_Normal.dot(Hit_Normal), -1.0, 1.0)))
+			if Angle_Degrees <= Max_Grip_Tilt_Degrees:
+				_Grip_Point = Hit_Point
+				_Grip_Normal = Hit_Normal
+				Fallback_Updated = true
+				_Dev_Throttled("fallback_ok", "fallback update accepted: step " + str(snappedf(Angle_Degrees, 0.1)) + " deg (cap " + str(Max_Grip_Tilt_Degrees) + ") on " + _Collider_Name(_Grip_Collider))
+			else:
+				_Dev_Throttled("fallback_no", "fallback rejected: step " + str(snappedf(Angle_Degrees, 0.1)) + " deg > cap " + str(Max_Grip_Tilt_Degrees) + " - contact-loss path decides release")
+
+	# 4. Contact evidence: only stable/current support or a valid corner counts. A hit on a
+	#    different body does not keep the old grip alive.
+	var Support_Hit: bool = false
+	if secondary_ray != null and secondary_ray.is_colliding():
+		Support_Hit = secondary_ray.get_collider() == _Grip_Collider
+	_Update_Contact_Loss(delta, Surface_Updated or Corner_Started or Fallback_Updated or Support_Hit)
+
+	if not Is_Gripping or _Corner_Phase != CornerPhase.NONE:
 		return
-	_Grip_Normal = New_Normal   # follow the curve beneath you (and across corner flips)
 
 	# DetectFloor edge logic: at grip start you may already be standing ON the floor, so a
 	# colliding floor ray must NOT release immediately. Only after the ray has stopped seeing
@@ -329,7 +479,7 @@ func Climb_Logic(delta: float) -> void:
 	if floor_ray != null:
 		if floor_ray.is_colliding():
 			if _Floor_Left:
-				_Set_Gripping(false)   # returned to the ground after climbing
+				_Set_Gripping(false, "returned to the ground after climbing")
 				return
 		else:
 			_Floor_Left = true   # left the ground — arm the release
@@ -339,42 +489,299 @@ func Climb_Logic(delta: float) -> void:
 		var Toward_Surface: Vector3 = Vector3(-_Grip_Normal.x, 0.0, -_Grip_Normal.z)
 		var Pressing_Toward_Surface: bool = World_Horizontal.dot(Toward_Surface.normalized()) >= Grip_Input_Dot
 		if not Pressing_Toward_Surface:
-			_Set_Gripping(false)   # let go and walk away
+			_Set_Gripping(false, "walked away (grounded, not pressing toward surface)")
 			return
 
 	Climb_Move(delta)
 
-func Climb_Move(delta: float) -> void:
-	# Surface basis: "up" prefers world up projected onto the grip plane, so W
-	# always climbs up walls/trunks no matter the camera pitch. Flat
-	# surfaces (floor/ceiling) fall back to camera-forward projected.
-	var Cam_Forward: Vector3 = -Player_Camera.global_basis.z
-	var World_Up_Projected: Vector3 = Vector3.UP - _Grip_Normal * Vector3.UP.dot(_Grip_Normal)
-	var Cam_Fwd_Projected: Vector3 = Cam_Forward - _Grip_Normal * Cam_Forward.dot(_Grip_Normal)
-	var Grip_Up: Vector3
-	if World_Up_Projected.length_squared() > 0.001:
-		Grip_Up = World_Up_Projected.normalized()
-	elif Cam_Fwd_Projected.length_squared() > 0.001:
-		Grip_Up = Cam_Fwd_Projected.normalized()
+## Refresh the main ray once and accept its hit ONLY as a smooth continuation of the
+## active surface (small normal step, same collider). Returns false for a miss, a different
+## collider, or a large change — the latter must go through corner validation instead.
+func _Try_Update_Active_Surface_From_Main_Ray() -> bool:
+	ray.force_raycast_update()
+	if not ray.is_colliding():
+		return false
+
+	var Hit_Collider: Object = ray.get_collider()
+	if Hit_Collider != _Grip_Collider:
+		return false
+
+	var Hit_Point: Vector3 = ray.get_collision_point()
+	var Hit_Normal: Vector3 = ray.get_collision_normal().normalized()
+	var Dot_Value: float = clampf(_Grip_Normal.dot(Hit_Normal), -1.0, 1.0)
+	var Angle_Degrees: float = rad_to_deg(acos(Dot_Value))
+
+	if Angle_Degrees <= Smooth_Surface_Max_Normal_Step_Degrees:
+		# Small, plausible change along a curved or faceted surface.
+		_Grip_Point = Hit_Point
+		_Grip_Normal = Hit_Normal
+		return true
+	_Dev_Throttled("main_step", "main ray step " + str(snappedf(Angle_Degrees, 0.1)) + " deg > smooth cap " + str(Smooth_Surface_Max_Normal_Step_Degrees) + " deg on same collider - corner/fallback path decides")
+	return false
+
+## Run one corner probe as an independent candidate detector.
+func _Try_Corner_Probe(probe: RayCast3D) -> bool:
+	if probe == null or not probe.enabled:
+		return false
+
+	probe.force_raycast_update()
+	if not probe.is_colliding():
+		return false
+
+	var Candidate_Collider: Object = probe.get_collider()
+	if Candidate_Collider != _Grip_Collider:
+		return false
+
+	return _Try_Begin_Virtual_Corner(
+		probe.get_collision_point(),
+		probe.get_collision_normal().normalized(),
+		Candidate_Collider
+	)
+
+## Try the leading corner probe first, then the opposite one. The side selector uses the
+## camera-yaw-rotated input so "leading side" matches where the player is steering.
+func _Try_Find_Corner_Candidate() -> bool:
+	var Movement_Input: Vector2 = Input.get_vector("Left", "Right", "Forward", "Backward").rotated(-Player_Camera.global_rotation.y)
+	if Movement_Input.x >= 0.0:
+		if corner_right != null and _Try_Corner_Probe(corner_right):
+			return true
+		if corner_left != null and _Try_Corner_Probe(corner_left):
+			return true
 	else:
-		Grip_Up = Vector3.UP
-	# "Right" = camera right projected onto the plane, so A/D steer relative to
-	# where the camera faces instead of a world-fixed axis.
-	var Cam_Right: Vector3 = Player_Camera.global_basis.x
-	var Grip_Right: Vector3 = Cam_Right - _Grip_Normal * Cam_Right.dot(_Grip_Normal)
-	if Grip_Right.length_squared() < 0.001:
-		Grip_Right = Grip_Up.cross(_Grip_Normal)
-	Grip_Right = Grip_Right.normalized()
+		if corner_left != null and _Try_Corner_Probe(corner_left):
+			return true
+		if corner_right != null and _Try_Corner_Probe(corner_right):
+			return true
+	return false
+
+## Intersection line of two planes, each given by a normal and a point on the face.
+## Returns an empty dictionary for parallel/nearly-parallel planes (no stable edge).
+func _Get_Plane_Intersection_Line(normal_a: Vector3, point_a: Vector3, normal_b: Vector3, point_b: Vector3) -> Dictionary:
+	var Cross_Value: Vector3 = normal_a.cross(normal_b)
+	var Cross_Length_Squared: float = Cross_Value.length_squared()
+	if Cross_Length_Squared < 0.0001:
+		return {}
+
+	# Plane equations: normal_a.dot(position) = d_a, normal_b.dot(position) = d_b.
+	# The point on the intersection line is:
+	#   (d_a * (normal_b x cross) + d_b * (cross x normal_a)) / |cross|^2
+	var d_a: float = normal_a.dot(point_a)
+	var d_b: float = normal_b.dot(point_b)
+	var Line_Origin: Vector3 = (
+		d_a * normal_b.cross(Cross_Value)
+		+ d_b * Cross_Value.cross(normal_a)
+	) / Cross_Length_Squared
+
+	return {
+		"origin": Line_Origin,
+		"direction": Cross_Value.normalized()
+	}
+
+## Point on the given line closest to `position` (selects the relevant location along the
+## shared edge, including the player's height along a vertical box edge).
+func _Closest_Point_On_Line(Line_Origin: Vector3, Line_Direction: Vector3, _position: Vector3) -> Vector3:
+	var Along: float = (position - Line_Origin).dot(Line_Direction)
+	return Line_Origin + Line_Direction * Along
+
+## Validate a candidate adjacent face and begin the virtual corner transition. All checks
+## are deliberately conservative: better to reject a false candidate than to rotate the
+## player around an unrelated edge.
+func _Try_Begin_Virtual_Corner(Candidate_Point: Vector3, Candidate_Normal: Vector3, Candidate_Collider: Object) -> bool:
+	if _Corner_Phase != CornerPhase.NONE:
+		return false
+	if Candidate_Collider != _Grip_Collider:
+		return false
+
+	var Normal_A: Vector3 = _Grip_Normal.normalized()
+	var Normal_B: Vector3 = Candidate_Normal.normalized()
+	var Dot_Value: float = clampf(Normal_A.dot(Normal_B), -1.0, 1.0)
+	var Corner_Angle: float = acos(Dot_Value)
+	var Corner_Angle_Degrees: float = rad_to_deg(Corner_Angle)
+	if Corner_Angle_Degrees < Min_Corner_Angle_Degrees:
+		_Dev_Throttled("c_low", "corner rejected: face angle " + str(snappedf(Corner_Angle_Degrees, 0.1)) + " deg < min " + str(Min_Corner_Angle_Degrees) + " deg")
+		return false
+	if Corner_Angle_Degrees > Max_Corner_Angle_Degrees:
+		_Dev_Throttled("c_high", "corner rejected: face angle " + str(snappedf(Corner_Angle_Degrees, 0.1)) + " deg > max " + str(Max_Corner_Angle_Degrees) + " deg")
+		return false
+
+	var Line_Data: Dictionary = _Get_Plane_Intersection_Line(Normal_A, _Grip_Point, Normal_B, Candidate_Point)
+	if Line_Data.is_empty():
+		_Dev_Throttled("c_par", "corner rejected: faces parallel (no stable shared edge)")
+		return false
+
+	var Line_Origin: Vector3 = Line_Data["origin"]
+	var Edge_Axis: Vector3 = Line_Data["direction"]
+	var Edge_Point: Vector3 = _Closest_Point_On_Line(Line_Origin, Edge_Axis, global_position)
+
+	# Both detected hit points must lie near this same edge.
+	var Active_Hit_Edge_Point: Vector3 = _Closest_Point_On_Line(Line_Origin, Edge_Axis, _Grip_Point)
+	var Candidate_Hit_Edge_Point: Vector3 = _Closest_Point_On_Line(Line_Origin, Edge_Axis, Candidate_Point)
+	if _Grip_Point.distance_to(Active_Hit_Edge_Point) > Max_Hit_Distance_From_Edge:
+		_Dev_Throttled("c_edge_a", "corner rejected: active hit " + str(snappedf(_Grip_Point.distance_to(Active_Hit_Edge_Point), 0.01)) + " from edge > " + str(Max_Hit_Distance_From_Edge))
+		return false
+	if Candidate_Point.distance_to(Candidate_Hit_Edge_Point) > Max_Hit_Distance_From_Edge:
+		_Dev_Throttled("c_edge_b", "corner rejected: candidate hit " + str(snappedf(Candidate_Point.distance_to(Candidate_Hit_Edge_Point), 0.01)) + " from edge > " + str(Max_Hit_Distance_From_Edge))
+		return false
+
+	# Arc radius: capsule support distance from the edge for a mostly-vertical edge.
+	var Radius: float = _Capsule_Radius + Climb_Contact_Gap
+	var Arc_Start: Vector3 = Edge_Point + Normal_A * Radius
+	var Approach_Distance: float = global_position.distance_to(Arc_Start)
+	if Approach_Distance > Corner_Approach_Max_Distance:
+		_Dev_Throttled("c_app", "corner rejected: approach distance " + str(snappedf(Approach_Distance, 0.01)) + " > " + str(Corner_Approach_Max_Distance))
+		return false
+
+	_Corner_Edge_Point = Edge_Point
+	_Corner_Edge_Axis = Edge_Axis
+	_Corner_From_Normal = Normal_A
+	_Corner_To_Normal = Normal_B
+	_Corner_Angle = Corner_Angle
+	_Corner_Radius = Radius
+	_Corner_Progress = 0.0
+	_Corner_Phase = CornerPhase.APPROACH_EDGE
+
+	if Dev_Print:
+		print(
+			_Dev_Time_Prefix(),
+			"Corner start: angle=", snappedf(Corner_Angle_Degrees, 0.1),
+			" edge=", Edge_Point, " axis=", Edge_Axis,
+			" radius=", snappedf(Radius, 0.01), " approach=", snappedf(Approach_Distance, 0.01)
+		)
+	return true
+
+## Advance the virtual corner: APPROACH_EDGE walks the player to the arc start on the
+## current face; TURN_AROUND_EDGE rotates the offset vector around the shared edge from the
+## old normal to the new one (smoothstep easing). The controller owns position and normal
+## during both phases. If ordinary world geometry blocks the path, the corner is abandoned
+## (grip kept) so normal surface logic resumes instead of stalling mid-arc.
+func _Update_Virtual_Corner(delta: float) -> void:
+	if _Corner_Phase == CornerPhase.NONE:
+		return
+
+	if _Corner_Phase == CornerPhase.APPROACH_EDGE:
+		var Approach_Target: Vector3 = _Corner_Edge_Point + _Corner_From_Normal * _Corner_Radius
+		var Next_Position: Vector3 = global_position.move_toward(Approach_Target, Corner_Approach_Speed * delta)
+		var Approach_Motion: Vector3 = Next_Position - global_position
+		if test_move(global_transform, Approach_Motion):
+			# Another world object blocks the approach — abandon the corner, keep the grip.
+			_Corner_Phase = CornerPhase.NONE
+			_Corner_Progress = 0.0
+			_Dev("corner abandoned: world geometry blocks the approach (grip kept)")
+			return
+		global_position = Next_Position
+		if global_position.distance_to(Approach_Target) <= 0.015:
+			_Corner_Phase = CornerPhase.TURN_AROUND_EDGE
+			_Corner_Progress = 0.0
+		return
+
+	if _Corner_Phase == CornerPhase.TURN_AROUND_EDGE:
+		var Duration: float = maxf(Corner_Transition_Duration, 0.001)
+		var Next_Progress: float = minf(_Corner_Progress + delta / Duration, 1.0)
+		# Smoothstep easing: slow at the beginning and end, faster in the middle.
+		var Eased: float = Next_Progress * Next_Progress * (3.0 - 2.0 * Next_Progress)
+		# Rotating around the edge axis by the corner angle maps the from-normal exactly
+		# onto the to-normal, so the player's center follows a circular path around the edge.
+		var Rotation: Quaternion = Quaternion(_Corner_Edge_Axis, _Corner_Angle * Eased)
+		var Next_Normal: Vector3 = (Rotation * _Corner_From_Normal).normalized()
+		var Next_Position: Vector3 = _Corner_Edge_Point + Rotation * (_Corner_From_Normal * _Corner_Radius)
+		var Turn_Motion: Vector3 = Next_Position - global_position
+		if test_move(global_transform, Turn_Motion):
+			# Do not advance the transition through a blocked path — abandon the corner.
+			_Corner_Phase = CornerPhase.NONE
+			_Corner_Progress = 0.0
+			_Dev("corner abandoned: world geometry blocks the turn (grip kept)")
+			return
+		global_position = Next_Position
+		_Grip_Normal = Next_Normal
+		_Corner_Progress = Next_Progress
+		_Update_Climb_Mesh_Facing(delta)
+
+		if Dev_Print:
+			print(
+				_Dev_Time_Prefix(),
+				"Corner turn: progress=", snappedf(_Corner_Progress, 0.01),
+				" normal=", _Grip_Normal
+			)
+
+		if _Corner_Progress >= 1.0:
+			_Finish_Virtual_Corner()
+
+## Adopt the candidate face after the transition completes. _Grip_Point is temporarily the
+## shared edge point because the virtual arc is not a real collision face; the next physics
+## tick's main probe reacquires the actual point on the new face and replaces it.
+func _Finish_Virtual_Corner() -> void:
+	_Grip_Normal = _Corner_To_Normal.normalized()
+	_Grip_Point = _Corner_Edge_Point
+	_Contact_Lost_Timer = 0.0
+	_Corner_Phase = CornerPhase.NONE
+	_Corner_Progress = 0.0
+	# Re-aim the probe into the new face.
+	_Set_Probe_Facing(-_Grip_Normal)
+	if Dev_Print:
+		print(_Dev_Time_Prefix(), "Corner done: new normal=", _Grip_Normal)
+
+## Yaw-only mesh facing during the corner transition (adequate for mostly-vertical edges;
+## matches Climb_Move's facing speed). Full 3D visual basis is a later pass.
+func _Update_Climb_Mesh_Facing(delta: float) -> void:
+	var Horizontal_Normal: Vector3 = Vector3(_Grip_Normal.x, 0.0, _Grip_Normal.z)
+	if Horizontal_Normal.length_squared() < 0.001:
+		return
+	Horizontal_Normal = Horizontal_Normal.normalized()
+	var Target_Yaw: float = atan2(Horizontal_Normal.x, Horizontal_Normal.z)
+	$Mesh.rotation.y = lerp_angle($Mesh.rotation.y, Target_Yaw, clampf(16.0 * delta, 0.0, 1.0))
+
+## Contact-loss grace period. A single ray miss is not proof the climbable surface is gone;
+## only sustained loss (or no corner candidate) releases the grip.
+func _Update_Contact_Loss(delta: float, Has_Valid_Contact: bool) -> void:
+	if _Corner_Phase != CornerPhase.NONE:
+		_Contact_Lost_Timer = 0.0
+		return
+	if Has_Valid_Contact:
+		_Contact_Lost_Timer = 0.0
+	else:
+		_Contact_Lost_Timer += delta
+	if _Contact_Lost_Timer >= Corner_Contact_Grace_Time:
+		_Set_Gripping(false, "contact lost beyond grace (" + str(snappedf(_Contact_Lost_Timer, 0.01)) + "s)")
+
+## Orthogonal tangent basis for climbing input: build "up" first, derive "right" from the
+## cross product so the two axes are exactly perpendicular, and keep right aligned with
+## camera-right so left/right never unexpectedly flip.
+func _Get_Climb_Tangent_Basis() -> Dictionary:
+	var Normal: Vector3 = _Grip_Normal.normalized()
+	var Grip_Up: Vector3 = Vector3.UP.slide(Normal)
+	if Grip_Up.length_squared() < 0.001:
+		# Flat surfaces (floor/ceiling): fall back to camera-forward projected.
+		var Camera_Forward: Vector3 = -Player_Camera.global_basis.z
+		Grip_Up = Camera_Forward.slide(Normal)
+	if Grip_Up.length_squared() < 0.001:
+		return {}
+	Grip_Up = Grip_Up.normalized()
+	var Grip_Right: Vector3 = Grip_Up.cross(Normal).normalized()
+	if Grip_Right.dot(Player_Camera.global_basis.x) < 0.0:
+		Grip_Right = -Grip_Right
+	return {
+		"up": Grip_Up,
+		"right": Grip_Right
+	}
+
+func Climb_Move(delta: float) -> void:
+	# Surface basis: orthogonal tangent frame from the active normal (see _Get_Climb_Tangent_Basis).
+	var Tangent_Basis: Dictionary = _Get_Climb_Tangent_Basis()
+	if Tangent_Basis.is_empty():
+		velocity = Vector3.ZERO
+		return
+	var Grip_Up: Vector3 = Tangent_Basis["up"]
+	var Grip_Right: Vector3 = Tangent_Basis["right"]
 	var Movement_Input: Vector2 = Input.get_vector("Left", "Right", "Forward", "Backward")
 	var Climb_Direction: Vector3 = Grip_Right * Movement_Input.x - Grip_Up * Movement_Input.y   # screen-style Y: Forward = -1
 	if Climb_Direction.length_squared() > 0.0001:
 		Climb_Direction = Climb_Direction.normalized()
 	# Tangential travel only — no push into the surface. Contact is held by Climb_Snap()
-	# via the ray, so the capsule is never wedged into the climbable trimesh.
+	# via the cached grip sample, so the capsule is never wedged into the climbable trimesh.
 	velocity = Climb_Direction * Climb_Speed
 	Player_Speed.emit(velocity.length())
-	# Face the surface so the DetectClimbable ray (child of $Mesh) stays on it.
-	# Mesh forward is -Z; the yaw aiming -Z at the surface is atan2(n.x, n.z).
+	# Face the surface so the DetectClimbable ray (under ClimbProbe, aimed by the controller)
+	# stays on it. Mesh forward is -Z; the yaw aiming -Z at the surface is atan2(n.x, n.z).
 	const GRIP_ROT_SPEED: float = 16.0
 	var Surface_Horizontal_Length_Squared: float = _Grip_Normal.x * _Grip_Normal.x + _Grip_Normal.z * _Grip_Normal.z
 	if Surface_Horizontal_Length_Squared > 0.01:
@@ -387,31 +794,29 @@ func Climb_Move(delta: float) -> void:
 			if spring_arm != null:
 				spring_arm.rotation.y = lerp_angle(spring_arm.rotation.y, Target_Yaw, clamp(Camera_Orient_Speed * delta, 0.0, 1.0))
 
-## Hold the capsule at a fixed contact distance from the gripped surface using the
-## grip ray. Corrects ONLY the surface-normal axis, so tangential travel from
-## move_and_slide is preserved. During the walk-to-climb transition the correction is
-## rate-limited so the player glides onto the wall instead of teleporting; once the
-## transition ends the snap is firm, which keeps contact tight on curves.
-func Climb_Snap(_delta: float) -> void:
-	ray.force_raycast_update()
-	if not ray.is_colliding():
+## Hold the capsule at a fixed contact distance from the gripped surface using the CACHED
+## active-surface sample chosen earlier this tick. Corrects ONLY the surface-normal axis, so
+## tangential travel from move_and_slide is preserved. No second ray refresh here — that was
+## a source of face-switching jitter (snapping against a different face than the one used
+## by Climb_Logic). Skipped entirely during a virtual corner transition.
+func Climb_Snap(delta: float) -> void:
+	if _Corner_Phase != CornerPhase.NONE:
 		return
-	var Hit_Normal: Vector3 = ray.get_collision_normal()
-	var Hit_Point: Vector3 = ray.get_collision_point()
 	var Desired_Dist: float = _Capsule_Radius + Climb_Contact_Gap
 	# Signed distance from the surface to the capsule centre along the normal.
-	var Current_Offset: float = (global_position - Hit_Point).dot(Hit_Normal)
+	var Current_Offset: float = (global_position - _Grip_Point).dot(_Grip_Normal)
+	var Correction: float = Desired_Dist - Current_Offset
 	if _Grip_Transition_Timer > 0.0:
-		_Grip_Transition_Timer = maxf(_Grip_Transition_Timer - _delta, 0.0)
+		_Grip_Transition_Timer = maxf(_Grip_Transition_Timer - delta, 0.0)
 		# Ease toward the contact distance at a limited approach speed (smooth transition).
-		var Target_Offset: float = move_toward(Current_Offset, Desired_Dist, Climb_Snap_Approach_Speed * _delta)
-		global_position += Hit_Normal * (Target_Offset - Current_Offset)
-	else:
-		# Firm snap once transitioned — holds contact on concave/curved surfaces.
-		global_position += Hit_Normal * (Desired_Dist - Current_Offset)
+		Correction = clampf(Correction, -Climb_Snap_Approach_Speed * delta, Climb_Snap_Approach_Speed * delta)
+	global_position += _Grip_Normal * Correction
 
 func Release_Grip() -> void:
-	_Set_Gripping(false)   # restores the collision mask
+	# Cancel any virtual corner transition before applying the jump impulse.
+	_Corner_Phase = CornerPhase.NONE
+	_Corner_Progress = 0.0
+	_Set_Gripping(false, "jump release")   # removes the collision exception
 	# Squirrel leap: kick away from the surface and up
 	velocity = _Grip_Normal * Release_Push_Speed + Vector3.UP * Release_Up_Speed
 	_Jump_Buffer_Timer = 0.0
@@ -452,7 +857,8 @@ func Jump_Logic(delta: float) -> void:
 
 ## Stable surface normal for mesh facing. Averages the two aim rays' collision normals (the
 ## bisector) so the direction does not snap when the player looks across a box corner; falls
-## back to a lone ray's normal when only one ray hits.
+## back to a lone ray's normal when only one ray hits. NOT used for corner selection — the
+## bisector is not a real face normal and does not locate the shared edge.
 func _Get_Aim_Normal() -> Vector3:
 	if aim_ray_1 != null and aim_ray_1.enabled:
 		aim_ray_1.force_raycast_update()
@@ -479,18 +885,107 @@ func _Get_Aim_Normal() -> Vector3:
 		return aim_ray_2.get_collision_normal().normalized()
 	return Vector3.ZERO
 
+## Point the probe frame so local -Z faces `direction`. Used with -_Grip_Normal while
+## gripping (main probe aims back at the active surface) and with the camera-relative
+## movement intent before gripping. Never set from the mesh's rotation after reading a ray —
+## that would recreate the visual/collision feedback loop.
+func _Set_Probe_Facing(Direction: Vector3) -> void:
+	if climb_probe == null:
+		return
+	if Direction.length_squared() < 0.0001:
+		return
+	var Forward: Vector3 = Direction.normalized()
+	var Up_Hint: Vector3 = Vector3.UP
+	# Avoid an unstable look-at basis when forward is almost parallel to UP.
+	if absf(Forward.dot(Up_Hint)) > 0.98:
+		Up_Hint = Vector3.FORWARD
+	# Basis.looking_at() points local -Z toward the target (verified in-engine).
+	climb_probe.global_basis = Basis.looking_at(Forward, Up_Hint).orthonormalized()
+
+## Update the probe frame for this tick: toward the active surface while gripping, toward
+## camera-relative movement intent (or camera forward when there is no input) otherwise.
+func _Update_Probe_Frame() -> void:
+	if Is_Gripping:
+		_Set_Probe_Facing(-_Grip_Normal)
+		return
+	var Input_Vector: Vector2 = Input.get_vector("Left", "Right", "Forward", "Backward").rotated(-Player_Camera.global_rotation.y)
+	var Intended_Direction: Vector3 = Vector3(Input_Vector.x, 0.0, Input_Vector.y)
+	if Intended_Direction.length_squared() < 0.001:
+		Intended_Direction = -Player_Camera.global_basis.z
+		Intended_Direction.y = 0.0
+	_Set_Probe_Facing(Intended_Direction)
+
 ## Enable/disable (and show/hide) each ray for the current state so idle rays cost nothing.
-## DetectClimbable stays on (grip detection); the aim rays stay on per the facing spec.
-## SecondaryDetectClimbable / DetectFloor only run while gripping (release checks).
+## DetectClimbable and the aim rays stay on; the secondary, floor and corner rays only run
+## while gripping.
 func _Apply_Ray_States() -> void:
 	_Set_Ray_Alive(ray, true)
 	_Set_Ray_Alive(aim_ray_1, true)
 	_Set_Ray_Alive(aim_ray_2, true)
 	_Set_Ray_Alive(secondary_ray, Is_Gripping)
 	_Set_Ray_Alive(floor_ray, Is_Gripping)
+	_Set_Ray_Alive(corner_left, Is_Gripping)
+	_Set_Ray_Alive(corner_right, Is_Gripping)
 
 func _Set_Ray_Alive(target: RayCast3D, active: bool) -> void:
 	if target == null:
 		return
 	target.enabled = active
 	target.visible = active
+
+## Elapsed game-engine runtime as HH:MM:SS.mmm (not wall-clock time).
+func _Dev_Time_Prefix() -> String:
+	var Total_MSec: int = Time.get_ticks_msec()
+	var Hours: int = int(Total_MSec / 3600000)
+	var Minutes: int = int(Total_MSec / 60000) % 60
+	var Seconds: int = int(Total_MSec / 1000) % 60
+	var Milliseconds: int = Total_MSec % 1000
+	return "[" + "%02d:%02d:%02d.%03d" % [Hours, Minutes, Seconds, Milliseconds] + "] "
+
+## Dev diagnostics: print a one-off message when Dev_Print is enabled.
+func _Dev(Message: String) -> void:
+	if Dev_Print:
+		print(_Dev_Time_Prefix() + "[Player] " + Message)
+
+## Dev diagnostics: print a message at most once per Interval_MS per key.
+## Used on per-frame rejection paths so a persistently failing candidate cannot flood the console.
+func _Dev_Throttled(Key: String, Message: String, Interval_MS: int = 500) -> void:
+	if not Dev_Print:
+		return
+	var Now_MS: int = Time.get_ticks_msec()
+	var Last_MS: int = int(_Dev_Throttle_Times.get(Key, -1000000))
+	if Now_MS - Last_MS < Interval_MS:
+		return
+	_Dev_Throttle_Times[Key] = Now_MS
+	print(_Dev_Time_Prefix() + "[Player] " + Message)
+
+## Node name of a collider (or ? for non-node objects), for readable diagnostics.
+func _Collider_Name(Collider: Object) -> String:
+	if Collider is Node:
+		return String((Collider as Node).name)
+	return "?"
+
+## Compact ray state for the status line: off, miss, or hit with the collider name.
+func _Dev_Ray_Text(target: RayCast3D) -> String:
+	if target == null or not target.enabled:
+		return "off"
+	if not target.is_colliding():
+		return "miss"
+	return "hit " + _Collider_Name(target.get_collider())
+
+## One-line periodic status while Dev_Print is on (fired from _physics_process at 1 Hz).
+func _Dev_Status_Line() -> void:
+	print(
+		_Dev_Time_Prefix(),
+		"[Status] grip=", Is_Gripping,
+		" phase=", _Dev_Phase_Names[_Corner_Phase],
+		" contact_lost=", snappedf(_Contact_Lost_Timer, 0.01),
+		" floor_left=", _Floor_Left,
+		" grounded=", is_on_floor(),
+		" speed=", snappedf(velocity.length(), 0.1),
+		" | main=", _Dev_Ray_Text(ray),
+		" sec=", _Dev_Ray_Text(secondary_ray),
+		" floor=", _Dev_Ray_Text(floor_ray),
+		" L=", _Dev_Ray_Text(corner_left),
+		" R=", _Dev_Ray_Text(corner_right)
+	)
