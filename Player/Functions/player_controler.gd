@@ -84,6 +84,20 @@ var Transition_Speed : float = 16.0
 ## Reject the corner if either detected hit point is farther than this from the calculated
 ## shared edge (the two planes must describe faces that actually meet near the player).
 @export var Max_Hit_Distance_From_Edge: float = 0.9
+## While the player is within this distance of a recently completed corner's shared edge,
+## a new corner candidate on that same edge is suppressed. After a turn the player hugs the
+## edge and the main ray grazes it, flipping normals between the two faces - without this
+## guard the corner system re-triggers a turn back around the same edge every frame.
+@export var Corner_Reentry_Suppress_Distance: float = 0.5
+## How long after a corner completes the re-entry guard stays armed. The flicker loop the
+## guard was built for was frame-immediate, and the edge-graze ignore already kills the
+## degenerate normals, so a deliberate re-entry (fall off, come back, steer into the edge)
+## always takes longer than this window and stays allowed once it expires.
+@export var Corner_Reentry_Guard_Time: float = 0.35
+## Main-ray hits landing within this distance of a recent corner edge are treated as
+## degenerate edge grazes (the reported normal is untrustworthy) and ignored for surface
+## updates, in both the smooth-update path and the fallback path.
+@export var Corner_Edge_Graze_Epsilon: float = 0.15
 
 @onready var jump_velocity : float = ((2.0 * jump_height) / jump_time_to_peak) * -1.0
 @onready var jump_gravity : float = ((-2.0 * jump_height) / (jump_time_to_peak * jump_time_to_peak)) * -1.0
@@ -150,6 +164,14 @@ var _Corner_To_Normal: Vector3 = Vector3.UP
 var _Corner_Angle: float = 0.0
 var _Corner_Radius: float = 0.0
 var _Corner_Progress: float = 0.0
+## Corner re-entry guard: the shared edge of the most recently completed corner transition.
+## A new corner candidate lying near this edge is suppressed while the player still hugs it,
+## so a degenerate main-ray hit on the edge cannot immediately re-trigger a turn back.
+var _Last_Corner_Collider: Object = null
+var _Last_Corner_Edge_Point: Vector3 = Vector3.ZERO
+var _Last_Corner_Edge_Axis: Vector3 = Vector3.UP
+## Seconds-timestamp the most recent corner completed; opens the re-entry guard window.
+var _Last_Corner_Time_Sec: float = -10.0
 ## Capsule radius, cached in _ready so the grip snap holds the right contact distance.
 var _Capsule_Radius: float = 0.3
 ## The climbable body currently ignored via collision exception while gripping.
@@ -449,26 +471,35 @@ func Climb_Logic(delta: float) -> void:
 	#    a corner candidate; if corner validation fails but the change is within the legacy
 	#    tilt cap, accept it as an immediate surface update (prevents the stored normal from
 	#    going stale on faceted geometry where no corner exists).
-	var Fallback_Updated: bool = false
 	if not Surface_Updated and not Corner_Started:
 		if ray.is_colliding() and ray.get_collider() == _Grip_Collider:
-			var Hit_Normal: Vector3 = ray.get_collision_normal().normalized()
 			var Hit_Point: Vector3 = ray.get_collision_point()
-			var Angle_Degrees: float = rad_to_deg(acos(clamp(_Grip_Normal.dot(Hit_Normal), -1.0, 1.0)))
-			if Angle_Degrees <= Max_Grip_Tilt_Degrees:
-				_Grip_Point = Hit_Point
-				_Grip_Normal = Hit_Normal
-				Fallback_Updated = true
-				_Dev_Throttled("fallback_ok", "fallback update accepted: step " + str(snappedf(Angle_Degrees, 0.1)) + " deg (cap " + str(Max_Grip_Tilt_Degrees) + ") on " + _Collider_Name(_Grip_Collider))
+			if _Distance_To_Last_Corner_Edge(Hit_Point, _Grip_Collider) <= Corner_Edge_Graze_Epsilon:
+				# Degenerate hit exactly on the recent corner's shared edge: the reported
+				# normal flips between the two faces, so do not trust it for a surface update.
+				_Dev_Throttled("edge_graze_fb", "fallback skipped: main ray hit grazes the recent corner edge")
 			else:
-				_Dev_Throttled("fallback_no", "fallback rejected: step " + str(snappedf(Angle_Degrees, 0.1)) + " deg > cap " + str(Max_Grip_Tilt_Degrees) + " - contact-loss path decides release")
+				var Hit_Normal: Vector3 = ray.get_collision_normal().normalized()
+				var Angle_Degrees: float = rad_to_deg(acos(clamp(_Grip_Normal.dot(Hit_Normal), -1.0, 1.0)))
+				if Angle_Degrees <= Max_Grip_Tilt_Degrees:
+					_Grip_Point = Hit_Point
+					_Grip_Normal = Hit_Normal
+					_Dev_Throttled("fallback_ok", "fallback update accepted: step " + str(snappedf(Angle_Degrees, 0.1)) + " deg (cap " + str(Max_Grip_Tilt_Degrees) + ") on " + _Collider_Name(_Grip_Collider))
+				else:
+					_Dev_Throttled("fallback_no", "fallback rejected: step " + str(snappedf(Angle_Degrees, 0.1)) + " deg > cap " + str(Max_Grip_Tilt_Degrees) + " - contact-loss path decides release")
 
-	# 4. Contact evidence: only stable/current support or a valid corner counts. A hit on a
-	#    different body does not keep the old grip alive.
-	var Support_Hit: bool = false
-	if secondary_ray != null and secondary_ray.is_colliding():
-		Support_Hit = secondary_ray.get_collider() == _Grip_Collider
-	_Update_Contact_Loss(delta, Surface_Updated or Corner_Started or Fallback_Updated or Support_Hit)
+	# 4. Contact evidence: STRICT two-ray rule - the grip survives only while BOTH the main
+	#    DetectClimbable ray AND the SecondaryDetectClimbable ray see the gripped collider. A
+	#    miss on either ray stops the climb once the grace period expires. This kills the
+	#    lip-hang: past a box's top edge the main ray misses, so the grip releases instead of
+	#    being held alive by the secondary ray alone. Corner transitions are unaffected (the
+	#    corner phase resets the contact timer itself). If the secondary ray is absent from the
+	#    scene, fall back to main-ray-only contact so climbing still works.
+	var Main_Contact: bool = ray.is_colliding() and ray.get_collider() == _Grip_Collider
+	var Support_Hit: bool = true
+	if secondary_ray != null:
+		Support_Hit = secondary_ray.is_colliding() and secondary_ray.get_collider() == _Grip_Collider
+	_Update_Contact_Loss(delta, Main_Contact and Support_Hit)
 
 	if not Is_Gripping or _Corner_Phase != CornerPhase.NONE:
 		return
@@ -507,6 +538,12 @@ func _Try_Update_Active_Surface_From_Main_Ray() -> bool:
 		return false
 
 	var Hit_Point: Vector3 = ray.get_collision_point()
+	if _Distance_To_Last_Corner_Edge(Hit_Point, Hit_Collider) <= Corner_Edge_Graze_Epsilon:
+		# Degenerate hit exactly on a recent corner's shared edge: the reported normal
+		# flips between the two faces frame to frame, so ignore it entirely.
+		_Dev_Throttled("edge_graze", "main ray hit grazes the recent corner edge - surface update ignored")
+		return false
+
 	var Hit_Normal: Vector3 = ray.get_collision_normal().normalized()
 	var Dot_Value: float = clampf(_Grip_Normal.dot(Hit_Normal), -1.0, 1.0)
 	var Angle_Degrees: float = rad_to_deg(acos(Dot_Value))
@@ -542,6 +579,11 @@ func _Try_Corner_Probe(probe: RayCast3D) -> bool:
 ## camera-yaw-rotated input so "leading side" matches where the player is steering.
 func _Try_Find_Corner_Candidate() -> bool:
 	var Movement_Input: Vector2 = Input.get_vector("Left", "Right", "Forward", "Backward").rotated(-Player_Camera.global_rotation.y)
+	# Corner turns must be deliberate: with no steering input the probes are not checked, so a
+	# parked player can never auto-trigger a turn (this also permanently retires the input-less
+	# ping-pong flicker the re-entry guard used to catch).
+	if Movement_Input.length_squared() < 0.01:
+		return false
 	if Movement_Input.x >= 0.0:
 		if corner_right != null and _Try_Corner_Probe(corner_right):
 			return true
@@ -590,6 +632,15 @@ func _Try_Begin_Virtual_Corner(Candidate_Point: Vector3, Candidate_Normal: Vecto
 	if _Corner_Phase != CornerPhase.NONE:
 		return false
 	if Candidate_Collider != _Grip_Collider:
+		return false
+
+	# Corner re-entry guard: within Corner_Reentry_Guard_Time after a corner completes, a new
+	# candidate on that same edge is suppressed while the player still hugs it. This blocks the
+	# frame-immediate reversal (the old ping-pong flicker); deliberate re-entry after the player
+	# has left and come back is allowed once the window expires.
+	var Guard_Armed: bool = (Time.get_ticks_msec() / 1000.0 - _Last_Corner_Time_Sec) < Corner_Reentry_Guard_Time
+	if Guard_Armed and _Distance_To_Last_Corner_Edge(Candidate_Point, Candidate_Collider) <= Corner_Reentry_Suppress_Distance:
+		_Dev_Throttled("corner_reentry", "corner suppressed: recent corner edge inside guard window - move away to re-arm")
 		return false
 
 	var Normal_A: Vector3 = _Grip_Normal.normalized()
@@ -706,10 +757,28 @@ func _Update_Virtual_Corner(delta: float) -> void:
 		if _Corner_Progress >= 1.0:
 			_Finish_Virtual_Corner()
 
+## Distance from a point to the last completed corner's shared edge line. Returns INF when
+## there is no recent corner or the collider differs, so all guards are inert until the
+## first corner transition completes.
+func _Distance_To_Last_Corner_Edge(Point: Vector3, Collider: Object) -> float:
+	if _Last_Corner_Collider == null or not is_instance_valid(_Last_Corner_Collider):
+		return INF
+	if Collider != _Last_Corner_Collider:
+		return INF
+	var Offset: Vector3 = Point - _Last_Corner_Edge_Point
+	return (Offset - _Last_Corner_Edge_Axis * Offset.dot(_Last_Corner_Edge_Axis)).length()
+
+
 ## Adopt the candidate face after the transition completes. _Grip_Point is temporarily the
 ## shared edge point because the virtual arc is not a real collision face; the next physics
 ## tick's main probe reacquires the actual point on the new face and replaces it.
 func _Finish_Virtual_Corner() -> void:
+	# Record the completed corner's shared edge so the re-entry guard can suppress an
+	# immediate turn back around the same edge while the player is still hugging it.
+	_Last_Corner_Collider = _Grip_Collider
+	_Last_Corner_Edge_Point = _Corner_Edge_Point
+	_Last_Corner_Edge_Axis = _Corner_Edge_Axis
+	_Last_Corner_Time_Sec = Time.get_ticks_msec() / 1000.0
 	_Grip_Normal = _Corner_To_Normal.normalized()
 	_Grip_Point = _Corner_Edge_Point
 	_Contact_Lost_Timer = 0.0

@@ -20,6 +20,9 @@ height = 1.05
 [node name="PlayerControler" type="CharacterBody3D" unique_id=1891057623]
 script = ExtResource("1_2ye63")
 Dev_Print = true
+Corner_Transition_Duration = 1.99
+Corner_Contact_Grace_Time = 0.05
+Corner_Edge_Graze_Epsilon = 0.5
 
 [node name="Mesh" type="Node3D" parent="." unique_id=1176513582]
 
