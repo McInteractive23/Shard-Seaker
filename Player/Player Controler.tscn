@@ -2,7 +2,6 @@
 
 [ext_resource type="Script" uid="uid://bqbfk5fuqn5ts" path="res://Player/Functions/player_controler.gd" id="1_2ye63"]
 [ext_resource type="PackedScene" uid="uid://6e37se2harm8" path="res://Player/Camera Controler.tscn" id="2_ofvjj"]
-[ext_resource type="Script" uid="uid://bxirc82c7sj6c" path="res://Player/Functions/climb_cone_shape.gd" id="3_1bb40"]
 
 [sub_resource type="CapsuleMesh" id="CapsuleMesh_cmx0w"]
 radius = 0.25
@@ -18,25 +17,15 @@ height = 0.1
 radius = 0.3
 height = 1.05
 
-[sub_resource type="ConvexPolygonShape3D" id="ConvexPolygonShape3D_1bb40"]
-points = PackedVector3Array(0, 0, 0, 0.18, 0, -0.75, 0.15588458, 0.09, -0.75, 0.09, 0.15588458, -0.75, 1.1021457e-17, 0.18, -0.75, -0.09, 0.15588458, -0.75, -0.15588458, 0.09, -0.75, -0.18, 2.2042914e-17, -0.75, -0.15588458, -0.09, -0.75, -0.09, -0.15588458, -0.75, -3.306437e-17, -0.18, -0.75, 0.09, -0.15588458, -0.75, 0.15588458, -0.09, -0.75)
-
-[sub_resource type="ConvexPolygonShape3D" id="ConvexPolygonShape3D_th2q1"]
-points = PackedVector3Array(0, 0, 0, 0.18, 0, -0.75, 0.15588458, 0.09, -0.75, 0.09, 0.15588458, -0.75, 1.1021457e-17, 0.18, -0.75, -0.09, 0.15588458, -0.75, -0.15588458, 0.09, -0.75, -0.18, 2.2042914e-17, -0.75, -0.15588458, -0.09, -0.75, -0.09, -0.15588458, -0.75, -3.306437e-17, -0.18, -0.75, 0.09, -0.15588458, -0.75, 0.15588458, -0.09, -0.75)
-
 [node name="PlayerControler" type="CharacterBody3D" unique_id=1891057623]
 script = ExtResource("1_2ye63")
 Dev_Print = true
-<<<<<<< HEAD
 Auto_Orient_Camera = false
-Corner_Transition_Duration = 1.0
+Corner_Transition_Duration = 2.0
 Corner_Contact_Grace_Time = 0.05
 Corner_Reentry_Guard_Time = 0.0
 Corner_Edge_Graze_Epsilon = 0.5
-Corner_Contact_Hold_Time = 0.0
-Post_Corner_Contact_Grace = 0.0
-=======
->>>>>>> parent of b138dcc (Player climbing adjustments)
+Corner_Turn_Key_Threshold = 0.05
 
 [node name="Mesh" type="Node3D" parent="." unique_id=1176513582]
 
@@ -72,6 +61,11 @@ target_position = Vector3(0, 0, -0.75)
 collision_mask = 4
 debug_shape_custom_color = Color(1, 0, 0, 1)
 
+[node name="SecondaryDetectClimbable" type="RayCast3D" parent="ClimbProbe" unique_id=563597412]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.5, 0)
+target_position = Vector3(0, 0, -0.5)
+collision_mask = 4
+
 [node name="DetectFloor" type="RayCast3D" parent="ClimbProbe" unique_id=332830614]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.5, 0)
 target_position = Vector3(0, -0.2, 0)
@@ -88,29 +82,12 @@ collision_mask = 4
 
 [node name="CornerProbeLeft" type="RayCast3D" parent="ClimbProbe" unique_id=956446946]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.3, 0, 0)
-target_position = Vector3(0.574, 0, -0.819)
+target_position = Vector3(0.4, 0, -0.693)
 collision_mask = 4
-hit_from_inside = true
+debug_shape_custom_color = Color(1, 1, 0, 1)
 
 [node name="CornerProbeRight" type="RayCast3D" parent="ClimbProbe" unique_id=1995982783]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.3, 0, 0)
-target_position = Vector3(-0.574, 0, -0.819)
+target_position = Vector3(-0.4, 0, -0.693)
 collision_mask = 4
-hit_from_inside = true
-
-[node name="SecondaryDetectClimbable" type="ShapeCast3D" parent="ClimbProbe" unique_id=452422198]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.5, 0)
-shape = SubResource("ConvexPolygonShape3D_1bb40")
-target_position = Vector3(0, 0, 0)
-max_results = 4
-collision_mask = 4
-script = ExtResource("3_1bb40")
-cone_height = 0.75
-
-[node name="GripShapeCast" type="ShapeCast3D" parent="ClimbProbe" unique_id=1019572344]
-shape = SubResource("ConvexPolygonShape3D_th2q1")
-target_position = Vector3(0, 0, 0)
-max_results = 4
-collision_mask = 4
-script = ExtResource("3_1bb40")
-cone_height = 0.75
+debug_shape_custom_color = Color(0, 1, 1, 1)
