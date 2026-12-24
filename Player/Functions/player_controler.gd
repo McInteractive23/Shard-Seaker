@@ -101,6 +101,17 @@ var Transition_Speed : float = 16.0
 ## Corner turns require the matching lateral key: A for left, D for right.
 ## Diagonal input counts; Forward/Backward alone cannot initiate a turn.
 @export var Corner_Turn_Key_Threshold: float = 0.3
+## Temporary distance to inset the main/secondary grip-ray origins into the destination
+## face after a virtual corner. The player itself is NOT moved by this offset.
+@export_range(0.0, 0.25, 0.005) var Corner_Grip_Ray_Inset: float = 0.08
+## Diagnostic watchdog time for how long the temporary ray inset has been active while
+## waiting for the original ray positions to reacquire the destination face. When this time
+## expires, a warning is logged ONCE; the inset remains active while its live rays maintain
+## valid contact. The normal grip-contact grace timer still controls genuine contact loss.
+@export_range(0.1, 30.0, 0.1) var Corner_Grip_Ray_Reacquire_Timeout: float = 5.0
+## Original-position checks must hit a face whose normal is within this angle of the new
+## grip normal; hitting the same collider's old face or a seam is not sufficient.
+@export_range(1.0, 90.0, 1.0) var Corner_Grip_Ray_Reacquire_Normal_Tolerance_Degrees: float = 25.0
 
 @onready var jump_velocity : float = ((2.0 * jump_height) / jump_time_to_peak) * -1.0
 @onready var jump_gravity : float = ((-2.0 * jump_height) / (jump_time_to_peak * jump_time_to_peak)) * -1.0
@@ -171,6 +182,20 @@ var _Corner_To_Normal: Vector3 = Vector3.UP
 var _Corner_Angle: float = 0.0
 var _Corner_Radius: float = 0.0
 var _Corner_Progress: float = 0.0
+## Direction from the shared edge into the destination face, captured from the successful
+## corner probe's hit point. Used only to position the grip-ray origins temporarily.
+var _Corner_Grip_Ray_Inset_Direction: Vector3 = Vector3.ZERO
+## Original local transforms of the two grip rays, cached once so offsets never accumulate.
+var _Main_Grip_Ray_Original_Transform: Transform3D = Transform3D.IDENTITY
+var _Secondary_Grip_Ray_Original_Transform: Transform3D = Transform3D.IDENTITY
+var _Grip_Ray_Original_Transforms_Cached: bool = false
+## Temporary post-corner ray offset state. A direct physics query checks whether the saved
+## original ray paths now hit the destination face before the original transforms are restored.
+var _Corner_Grip_Ray_Offset_Active: bool = false
+var _Corner_Grip_Ray_Offset_Local: Vector3 = Vector3.ZERO
+var _Corner_Grip_Ray_Reacquire_Timer: float = 0.0
+## Prevent the reacquisition watchdog from printing the same warning every physics frame.
+var _Corner_Grip_Ray_Timeout_Warned: bool = false
 ## Corner re-entry guard: the shared edge of the most recently completed corner transition.
 ## A new corner candidate lying near this edge is suppressed while the player still hugs it,
 ## so a degenerate main-ray hit on the edge cannot immediately re-trigger a turn back.
@@ -211,6 +236,13 @@ func _ready() -> void:
 	if ray == null:
 		push_error(_Dev_Time_Prefix() + "RayCast3D not found at ClimbProbe/DetectClimbable — fix path in script/scene.")
 		return
+
+	# Cache the complete local transforms once. Later corner offsets are always applied
+	# relative to these originals and restored from them, so no positional drift can build up.
+	_Main_Grip_Ray_Original_Transform = ray.transform
+	if secondary_ray != null:
+		_Secondary_Grip_Ray_Original_Transform = secondary_ray.transform
+	_Grip_Ray_Original_Transforms_Cached = true
 
 	ray.enabled = true
 	ray.collision_mask = CLIMBABLE_LAYER_MASK
@@ -336,6 +368,7 @@ func _Set_Gripping(Gripping: bool, Reason: String = "") -> void:
 		_Contact_Loss_Failed_Sources.clear()
 		_Ignore_Active_Climb_Body()
 	else:
+		_Restore_Corner_Grip_Ray_Offset("grip ended")
 		_Restore_Active_Climb_Body()
 		_Corner_Phase = CornerPhase.NONE
 		_Corner_Progress = 0.0
@@ -471,6 +504,11 @@ func Climb_Logic(delta: float) -> void:
 	# 1. Accept only a smooth continuation of the active face (small normal step on the
 	#    same collider). A large change is NOT accepted here — corner validation gets a chance.
 	var Surface_Updated: bool = _Try_Update_Active_Surface_From_Main_Ray()
+
+	# If a corner recently offset the grip-ray origins, test their SAVED original paths.
+	# Restore the exact original transforms only after those paths both see the destination
+	# collider/face. The helper also force-refreshes the real rays after any restoration.
+	_Update_Corner_Grip_Ray_Reacquisition(delta)
 
 	# 2. The main ray did not smoothly continue → look for the adjacent face with the
 	#    leading corner probes (leading side first based on steering direction).
@@ -702,6 +740,17 @@ func _Try_Begin_Virtual_Corner(Candidate_Point: Vector3, Candidate_Normal: Vecto
 	var Edge_Axis: Vector3 = Line_Data["direction"]
 	var Edge_Point: Vector3 = _Closest_Point_On_Line(Line_Origin, Edge_Axis, global_position)
 
+	# The candidate probe's hit lies on the destination face. Project the vector from the
+	# shared edge toward that hit onto the destination face, then remove any edge-axis
+	# component. This gives a stable direction INTO the new face, independent of camera yaw
+	# and without assuming that world-left/world-right matches the corner being traversed.
+	var Inset_Direction: Vector3 = (Candidate_Point - Edge_Point).slide(Normal_B).slide(Edge_Axis)
+	if Inset_Direction.length_squared() > 0.0001:
+		_Corner_Grip_Ray_Inset_Direction = Inset_Direction.normalized()
+	else:
+		_Corner_Grip_Ray_Inset_Direction = Vector3.ZERO
+		_Dev_Throttled("corner_inset_direction", "corner candidate has no usable edge-to-face inset direction; post-corner ray offset will be skipped")
+
 	# Both detected hit points must lie near this same edge.
 	var Active_Hit_Edge_Point: Vector3 = _Closest_Point_On_Line(Line_Origin, Edge_Axis, _Grip_Point)
 	var Candidate_Hit_Edge_Point: Vector3 = _Closest_Point_On_Line(Line_Origin, Edge_Axis, Candidate_Point)
@@ -808,8 +857,8 @@ func _Distance_To_Last_Corner_Edge(Point: Vector3, Collider: Object) -> float:
 
 
 ## Adopt the candidate face after the transition completes. _Grip_Point is temporarily the
-## shared edge point because the virtual arc is not a real collision face; the next physics
-## tick's main probe reacquires the actual point on the new face and replaces it.
+## shared edge point because the virtual arc is not a real collision face. The main probe
+## reacquires the destination face, while its origin is temporarily inset away from the seam.
 func _Finish_Virtual_Corner() -> void:
 	# Record the completed corner's shared edge so the re-entry guard can suppress an
 	# immediate turn back around the same edge while the player is still hugging it.
@@ -822,8 +871,10 @@ func _Finish_Virtual_Corner() -> void:
 	_Contact_Lost_Timer = 0.0
 	_Corner_Phase = CornerPhase.NONE
 	_Corner_Progress = 0.0
-	# Re-aim the probe into the new face.
+	# Re-aim the probe into the new face, then temporarily inset both grip-ray origins
+	# toward the interior of that face. This moves only the query origins, never the player.
 	_Set_Probe_Facing(-_Grip_Normal)
+	_Apply_Corner_Grip_Ray_Offset(_Corner_Grip_Ray_Inset_Direction)
 	if Dev_Print:
 		print(_Dev_Time_Prefix(), "Corner done: new normal=", _Grip_Normal)
 
@@ -836,6 +887,148 @@ func _Update_Climb_Mesh_Facing(delta: float) -> void:
 	Horizontal_Normal = Horizontal_Normal.normalized()
 	var Target_Yaw: float = atan2(Horizontal_Normal.x, Horizontal_Normal.z)
 	$Mesh.rotation.y = lerp_angle($Mesh.rotation.y, Target_Yaw, clampf(16.0 * delta, 0.0, 1.0))
+
+## Apply a temporary offset to the main and secondary grip-ray origins. World_Direction
+## points from the shared edge into the destination face; converting it through the current
+## ClimbProbe basis keeps the offset surface-relative even after the probe frame rotates.
+func _Apply_Corner_Grip_Ray_Offset(World_Direction: Vector3) -> void:
+	if not _Grip_Ray_Original_Transforms_Cached or climb_probe == null or ray == null:
+		return
+	if Corner_Grip_Ray_Inset <= 0.0:
+		return
+	if World_Direction.length_squared() < 0.0001:
+		_Dev("corner grip-ray inset skipped: destination-face inset direction is unavailable")
+		return
+
+	var Stable_Direction: Vector3 = World_Direction.slide(_Grip_Normal).normalized()
+	if Stable_Direction.length_squared() < 0.0001:
+		_Dev("corner grip-ray inset skipped: direction collapsed against the destination normal")
+		return
+
+	var World_Offset: Vector3 = Stable_Direction * Corner_Grip_Ray_Inset
+	_Corner_Grip_Ray_Offset_Local = climb_probe.global_basis.inverse() * World_Offset
+
+	# Always rebuild from the cached transforms. This also safely replaces an older inset if
+	# another corner is completed before the previous offset has been reacquired.
+	ray.transform = _Main_Grip_Ray_Original_Transform
+	ray.position = _Main_Grip_Ray_Original_Transform.origin + _Corner_Grip_Ray_Offset_Local
+	if secondary_ray != null:
+		secondary_ray.transform = _Secondary_Grip_Ray_Original_Transform
+		secondary_ray.position = _Secondary_Grip_Ray_Original_Transform.origin + _Corner_Grip_Ray_Offset_Local
+
+	_Corner_Grip_Ray_Offset_Active = true
+	_Corner_Grip_Ray_Reacquire_Timer = 0.0
+	_Corner_Grip_Ray_Timeout_Warned = false
+	ray.force_raycast_update()
+	if secondary_ray != null:
+		secondary_ray.force_raycast_update()
+	_Dev(
+		"corner grip-ray inset applied: distance=" + str(snappedf(Corner_Grip_Ray_Inset, 0.001))
+		+ " world_direction=" + str(Stable_Direction)
+		+ " local_offset=" + str(_Corner_Grip_Ray_Offset_Local)
+	)
+
+## Check whether a ray, using its SAVED original transform instead of its temporary inset,
+## would hit the expected destination collider and face. This uses a one-off physics query;
+## it does not add RayCast3D nodes or change the live ray transforms.
+func _Original_Grip_Ray_Reacquired(Target: RayCast3D, Original_Local_Transform: Transform3D) -> bool:
+	if Target == null or climb_probe == null or _Grip_Collider == null:
+		return false
+
+	var Original_World_Transform: Transform3D = climb_probe.global_transform * Original_Local_Transform
+	var Ray_From: Vector3 = Original_World_Transform.origin
+	var Ray_To: Vector3 = Original_World_Transform * Target.target_position
+	var Query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
+		Ray_From,
+		Ray_To,
+		Target.collision_mask
+	)
+	Query.collide_with_bodies = Target.collide_with_bodies
+	Query.collide_with_areas = Target.collide_with_areas
+	Query.hit_from_inside = Target.hit_from_inside
+	Query.hit_back_faces = Target.hit_back_faces
+	var Excluded_Rids: Array[RID] = [get_rid()]
+	Query.exclude = Excluded_Rids
+
+	var Hit: Dictionary = get_world_3d().direct_space_state.intersect_ray(Query)
+	if Hit.is_empty():
+		return false
+	if Hit.get("collider") != _Grip_Collider:
+		return false
+
+	var Hit_Normal: Vector3 = Hit["normal"]
+	Hit_Normal = Hit_Normal.normalized()
+	if Hit_Normal.length_squared() < 0.0001:
+		return false
+	var Normal_Dot: float = clampf(_Grip_Normal.normalized().dot(Hit_Normal), -1.0, 1.0)
+	var Normal_Angle: float = rad_to_deg(acos(Normal_Dot))
+	return Normal_Angle <= Corner_Grip_Ray_Reacquire_Normal_Tolerance_Degrees
+
+## Keep the temporary inset until BOTH saved original ray paths can see the destination
+## face. The timeout is diagnostic only: it prints a single watchdog warning, but NEVER
+## forces restoration. The live inset rays continue to provide the normal two-ray contact
+## evidence; if they genuinely lose contact, _Update_Contact_Loss releases grip as usual.
+func _Update_Corner_Grip_Ray_Reacquisition(delta: float) -> void:
+	if not _Corner_Grip_Ray_Offset_Active:
+		return
+
+	_Corner_Grip_Ray_Reacquire_Timer += delta
+	var Main_Original_Hit: bool = _Original_Grip_Ray_Reacquired(ray, _Main_Grip_Ray_Original_Transform)
+	var Secondary_Original_Hit: bool = true
+	if secondary_ray != null:
+		Secondary_Original_Hit = _Original_Grip_Ray_Reacquired(
+			secondary_ray,
+			_Secondary_Grip_Ray_Original_Transform
+		)
+
+	if Main_Original_Hit and Secondary_Original_Hit:
+		var Elapsed: float = _Corner_Grip_Ray_Reacquire_Timer
+		_Restore_Corner_Grip_Ray_Offset("original rays reacquired")
+		_Dev(
+			"corner grip-ray inset restored: both original ray paths reacquired destination face after "
+			+ str(snappedf(Elapsed, 0.001)) + "s"
+		)
+		return
+
+	# The watchdog is informational only. Keep the working inset in place instead of
+	# restoring rays to positions that have already been proven unable to see the new face.
+	if _Corner_Grip_Ray_Reacquire_Timer >= Corner_Grip_Ray_Reacquire_Timeout and not _Corner_Grip_Ray_Timeout_Warned:
+		_Corner_Grip_Ray_Timeout_Warned = true
+		var Main_Original_Status: String = "destination_face" if Main_Original_Hit else "miss_or_wrong_face"
+		var Secondary_Original_Status: String = "destination_face" if Secondary_Original_Hit else "miss_or_wrong_face"
+		var Main_Offset_Details: String = _Dev_Ray_Contact_Detail(ray, "main_offset")
+		var Secondary_Offset_Details: String = _Dev_Ray_Contact_Detail(secondary_ray, "secondary_offset")
+		_Dev(
+			"WARNING: corner grip-ray reacquisition watchdog reached "
+			+ str(snappedf(Corner_Grip_Ray_Reacquire_Timeout, 0.01)) + "s; keeping inset active"
+			+ " | original_main=" + Main_Original_Status
+			+ " original_secondary=" + Secondary_Original_Status
+			+ " | live_" + Main_Offset_Details
+			+ " | live_" + Secondary_Offset_Details
+			+ " | will_restore_only_after_both_original_paths_reacquire_or_grip_ends"
+		)
+
+## Restore the exact transforms cached in _ready. Called after both original paths reacquire
+## the destination face or when grip ends; watchdog expiry alone never calls this function.
+## It never subtracts an offset and therefore cannot accumulate floating-point drift.
+func _Restore_Corner_Grip_Ray_Offset(Reason: String = "") -> void:
+	if not _Corner_Grip_Ray_Offset_Active:
+		return
+	if _Grip_Ray_Original_Transforms_Cached:
+		if ray != null:
+			ray.transform = _Main_Grip_Ray_Original_Transform
+		if secondary_ray != null:
+			secondary_ray.transform = _Secondary_Grip_Ray_Original_Transform
+	_Corner_Grip_Ray_Offset_Active = false
+	_Corner_Grip_Ray_Offset_Local = Vector3.ZERO
+	_Corner_Grip_Ray_Reacquire_Timer = 0.0
+	_Corner_Grip_Ray_Timeout_Warned = false
+	if ray != null and ray.enabled:
+		ray.force_raycast_update()
+	if secondary_ray != null and secondary_ray.enabled:
+		secondary_ray.force_raycast_update()
+	if Reason != "":
+		_Dev("corner grip-ray origins restored: " + Reason)
 
 ## Contact-loss grace period. A single ray miss is not proof the climbable surface is gone;
 ## only sustained loss (or no corner candidate) releases the grip. On release, report exactly
@@ -914,6 +1107,10 @@ func _Build_Contact_Loss_Diagnostic() -> String:
 		+ " phase=" + Phase_Name
 		+ " grounded=" + str(is_on_floor())
 		+ " floor_left=" + str(_Floor_Left)
+		+ " corner_ray_offset_active=" + str(_Corner_Grip_Ray_Offset_Active)
+		+ " corner_ray_offset_local=" + str(_Corner_Grip_Ray_Offset_Local)
+		+ " corner_ray_reacquire_elapsed=" + str(snappedf(_Corner_Grip_Ray_Reacquire_Timer, 0.001))
+		+ " corner_ray_watchdog_warned=" + str(_Corner_Grip_Ray_Timeout_Warned)
 		+ " main{" + _Dev_Ray_Contact_Detail(ray, "main") + "}"
 		+ " secondary{" + _Dev_Ray_Contact_Detail(secondary_ray, "secondary") + "}"
 		+ " corner_left_context{" + _Dev_Ray_Contact_Detail(corner_left, "corner_left") + "}"
